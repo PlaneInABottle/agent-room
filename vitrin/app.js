@@ -9,11 +9,17 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color('#0a0d12');
 scene.fog = new THREE.Fog('#0a0d12', 18, 42);
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+let renderer = null;
+let renderError = '';
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+} catch {
+  renderError = 'WebGL bağlamı açılamadı — veri yüklendi, render yok';
+}
 
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 200);
 
@@ -116,8 +122,12 @@ async function loadScene() {
     const objects = Array.isArray(data.objects) ? data.objects : [];
     for (const object of objects) addObject(object);
     countEl.textContent = objects.length + ' obje';
-    if (!objects.length) setStatus('Henüz merge edilmiş obje yok. Bir deterministik görev tamamlandığında sahne dolar.');
-    else setStatus('');
+    if (!objects.length) {
+      const empty = 'Henüz merge edilmiş obje yok. Bir deterministik görev tamamlandığında sahne dolar.';
+      setStatus(renderError ? renderError + ' — ' + empty : empty, !!renderError);
+    } else {
+      setStatus(renderError, !!renderError);
+    }
   } catch (err) {
     countEl.textContent = 'sahne yok';
     setStatus('Sahne yüklenemedi: ' + err.message, true);
@@ -154,7 +164,7 @@ canvas.addEventListener('wheel', (event) => {
 function resize() {
   const width = window.innerWidth;
   const height = window.innerHeight;
-  renderer.setSize(width, height);
+  if (renderer) renderer.setSize(width, height);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
 }
@@ -187,5 +197,6 @@ function render() {
 
 placeCamera();
 resize();
-render();
+if (renderer) render();
+else setStatus(renderError, true);
 loadScene();

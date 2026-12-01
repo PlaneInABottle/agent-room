@@ -64,6 +64,16 @@ function send(res, status, type, body) {
   res.end(data);
 }
 
+function repoReadError(p) {
+  try {
+    if (!fs.statSync(p).isDirectory()) return 'repo dizin değil';
+    fs.accessSync(p, fs.constants.R_OK);
+  } catch (err) {
+    return err.code || String(err.message || err);
+  }
+  return null;
+}
+
 function sendJson(res, status, body) {
   send(res, status, 'application/json; charset=utf-8', JSON.stringify(body));
 }
@@ -80,7 +90,21 @@ const server = http.createServer((req, res) => {
         sendJson(res, 503, { error: 'repo bulunamadı; --repo verin' });
         return;
       }
-      const scene = sceneManifest({ bare: repoPath });
+      const reason = repoReadError(repoPath);
+      if (reason) {
+        console.error('VITRIN_REPO_ERROR ' + repoPath + ' ' + reason);
+        sendJson(res, 503, { error: 'sahne okunamadı: ' + reason });
+        return;
+      }
+      let scene;
+      try {
+        scene = sceneManifest({ bare: repoPath });
+      } catch (err) {
+        const why = String(err.message || err);
+        console.error('VITRIN_REPO_ERROR ' + repoPath + ' ' + why);
+        sendJson(res, 503, { error: 'sahne okunamadı: ' + why });
+        return;
+      }
       sendJson(res, 200, {
         mainSha: scene.mainSha,
         commitCount: scene.commitCount,
