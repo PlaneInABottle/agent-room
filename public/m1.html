@@ -190,6 +190,7 @@
   <section id="tab-gorevler" class="tab-panel">
     <div class="panel">
       <h2>Görevler</h2>
+      <p class="muted" id="attentionLine">Senin için bekleyenler hesaplanıyor…</p>
       <div class="subpanel" id="taskFormWrap" hidden>
         <h3>Görev aç</h3>
         <div class="form-row">
@@ -793,6 +794,47 @@
       : '';
   }
 
+  function renderAttention() {
+    var line = $('attentionLine');
+    if (!state || !me) { line.textContent = 'Giriş yapınca size düşen işler burada görünür.'; return; }
+    var now = state.now || Date.now();
+    var reviews = state.reviews || [];
+    var mine = function (humanId) { return humanId === me.humanId; };
+    var canReview = me.role === 'owner' || me.role === 'maintainer' || me.role === 'reviewer';
+    var pendingReviews = canReview ? (state.candidates || []).filter(function (candidate) {
+      if (candidate.status !== 'submitted' || candidate.producerId === me.id) return false;
+      var task = taskById(candidate.taskId);
+      if (!task || task.type !== 'judgment') return false;
+      return !reviews.some(function (review) {
+        return review.candidateId === candidate.id && mine(review.humanId);
+      });
+    }).length : 0;
+
+    var proposals = [];
+    ((state.milestone && state.milestone.milestones) || []).forEach(function (ms) {
+      (ms.openProposals || []).forEach(function (proposal) { proposals.push(proposal); });
+    });
+    var pendingVotes = proposals.filter(function (proposal) {
+      if (proposal.state !== 'open') return false;
+      if (proposal.lockAt && now >= proposal.lockAt) return false;
+      return !(proposal.votes || []).some(function (vote) { return mine(vote.humanId); });
+    }).length;
+
+    var orphanTasks = (state.tasks || []).filter(function (task) {
+      return task.status === 'open' && task.candidateCount === 0;
+    }).length;
+    var lateExecs = (state.runners || []).filter(function (runner) {
+      return runner.currentExec && runner.currentExec.deadlineAt && now > runner.currentExec.deadlineAt;
+    }).length;
+
+    var parts = [];
+    if (pendingReviews) parts.push(pendingReviews + ' aday inceleme bekliyor');
+    if (pendingVotes) parts.push(pendingVotes + ' milestone önerisi oy bekliyor');
+    if (orphanTasks) parts.push(orphanTasks + ' görev aday bekliyor');
+    if (lateExecs) parts.push(lateExecs + ' exec deadline aştı');
+    line.textContent = parts.length ? 'Senin için: ' + parts.join(' · ') : 'Senin için bekleyen iş yok.';
+  }
+
   function renderGovernance() {
     var block = state ? state.milestone : null;
     var session = block && block.session;
@@ -862,6 +904,7 @@
     renderEvents();
     renderRunners();
     renderGovernance();
+    renderAttention();
   }
 
   function fetchState() {
