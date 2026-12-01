@@ -29,9 +29,22 @@ npm test                # beşini sırayla çalıştırır
   diğer demolar üretim varsayılanlarını kullanır (`demo-v7.mjs` yalnız `MAX_EXEC_MS`/`HEARTBEAT_MS`
   kısaltır; 9. adımda aynı `DATA_DIR` ile `LEASE_MS=1000` üzerinden yeniden başlatır). Üretim
   varsayılanı 30 sn lease / 5 sn heartbeat'tir.
-- Hub arkasına proxy koyarsan `hub.js`'teki `keepAliveTimeout = 65_000`'i koru: Node'un 5 sn
-  varsayılanı, proxy'nin ölü sokete POST yazıp **502 "Upstream write failed"** üretmesine yol
-  açıyor (gözlemlendi, düzeltildi).
+- Proxy (veya gömülü tarayıcı) arkasındaki **bu repodaki her Node sunucusu** — `hub.js` VE
+  `vitrin.js` — `keepAliveTimeout = 65_000` ister: Node'un 5 sn varsayılanıyla proxy ölü sokete
+  istek yazıp **502 "Upstream write failed"** veya havuzda asılı istek üretiyor (ikisi de
+  gözlemlendi; her iki sunucuda düzeltildi). Yeni bir sunucu eklersen aynı satırı ekle.
+- **Gömülü tarayıcı bu makinede WebGL bağlamı açamıyor** (ANGLE/Mesa/Vulkan; taze sekmede de
+  "A WebGL context could not be created"). Vitrinin piksel kanıtı yazılım GL'li (SwiftShader)
+  headless Chromium ile alınır; gömülü tarayıcı yalnız DOM/ağ kanıtında kullanılır.
+- **Görsel yüzey kabulü kod testiyle verilmez.** Demolar vitrin verisini Node `fetch` ile
+  doğrular — bu veri kanıtıdır, piksel kanıtı değildir. Render/animasyon iddiası gerçek
+  tarayıcı karesiyle (kare hash-diff) doğrulanmadan "tamam" denmez.
+- **Sayfa donuyorsa önce tarayıcının ağ günlüğü ve konsolu okunur**, sunucu hipotezinden önce.
+  (Bu oturumda yanlış sunucu teşhisleri iki oda yeniden kuruluşuna mal oldu; ağ günlüğü ilk
+  bakışta `scene.json 200/121ms`, konsol ise WebGL çökmesini gösterdi.)
+- API notu: `POST /api/rooms` yanıtında gerçek repo yolları **üst-düzey** `repo.bare/repo.work`'tedir;
+  `room.repo` yalnız `{mainSha, commitCount}` — `room.repo.bare` `undefined` olur ve vitrin
+  `--repo undefined` ile sessizce boş sahne servis eder (iki kez yakalandı).
 
 ## Değişmezler ve sınırlar
 - Değişmezler ve dürüst sınırlar `docs/ARCHITECTURE.md` §11–§12'de. Bilinçli olarak
