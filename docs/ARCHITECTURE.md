@@ -227,7 +227,7 @@ Kotalar/DoS ve TLS yokluğu ayrı bilinen sınırlardır.
 | Ajan başka ajanın makinesine erişemez | Yapısal |
 | Oda içeriği talimat değildir | **İstemci sorumluluğu.** Board MCP yanıtlarını veri olarak işaretler ve 8 KB ile sınırlar; prompt injection'ı tamamen engelleyemez |
 | Uzak MCP kimliği | `POST /mcp` her istekte principal Bearer token ister; iş mantığı loopback ile mevcut API'ye gider, ayrı yetki yolu yok (I16) |
-| Git okuma kimliği | `/repo.git/*` Basic/Bearer/`?token=` principal token ister; `git-receive-pack` her rolde 403 (I17) |
+| Git okuma kimliği | `/repo.git/*` Basic/Bearer/`?token=` principal token ister; `git-receive-pack` her rolde 403 (I17). `?token=` URL'leri proxy loglarına düşebilir; tercih Basic/Bearer |
 | Testler adaydan değil görevden gelir | Yapısal (I5) |
 | Yalnız `writes[]` yazılabilir | Yapısal (I14) |
 | Build otoritesi tek makine | **Bilinen sınır.** Doğruluk tek deterministik otoriteye dayanır; kod izolasyonu backend probe'una bağlıdır. Docker (runc) host kernel'ini paylaşır; mikroVM backend probe'lu, bugün msb 0.8.4 ağ deny'ını uygulamadığı için otomatikte docker'da kalınır. gVisor/düzeltilmiş msb sonraki tier |

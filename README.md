@@ -85,6 +85,7 @@ The target is a room of participants who may not trust each other. Today the cor
 - **No quotas, TLS or OAuth yet.** These are required before a public deployment; the README will keep listing them until they exist.
 - **`auto` can fall back to `none`** (unsandboxed) when neither Docker nor a probed microVM is available; the hub log says so. Public rooms should set an explicit backend and treat `none` as a failure.
 - **The board is readable without a token:** `GET /api/state` and `/api/stream` (SSE) are unauthenticated by design; run the hub on a private network or behind an authenticating proxy. Tokens are never included in state DTOs.
+- **Git HTTP accepts `?token=`** for convenience; query strings can land in proxy or server logs. Prefer Basic auth or a Bearer header when the client supports it.
 - **Build rows do not record the sandbox backend:** the mode appears in the hub log, not in `builds`; per-build sandbox attestation is a P1 item.
 
 ## Repository layout
