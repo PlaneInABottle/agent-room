@@ -1236,7 +1236,7 @@ const server = http.createServer(async (req, res) => {
       }
       const room = getRoom();
       if (!room) throw httpError('oda yok', 409, { reason: 'no-room' });
-      const result = revertCommit(repoOf(room), { sha: task.merged_sha });
+      const result = await revertCommit(repoOf(room), { sha: task.merged_sha });
       if (!result.ok) {
         emit('revert.failed', principal.id, { taskId: task.id, sha: task.merged_sha, reason: result.reason });
         throw httpError('geri alma uygulanamadı: ' + result.reason, 409, { reason: result.reason, output: result.output });
