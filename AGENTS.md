@@ -27,6 +27,9 @@ npm test                # beşini sırayla çalıştırır
 ```
 
 ## Ortam tuzakları (doğrulanmış)
+- **`demo-v7` step 8 flake'i:** ana hub `MAX_EXEC_MS=1200` ile başlar (deadline testleri için);
+  ağır paralel yük (başka demo, mikroVM probe'u, e2e) altında "runner devam işi" submit'i
+  409 `deadline` alabilir. Suite'i tek başına koş; bu ürün regresyonu değil, test artefaktıdır.
 - **8788 bazı makinelerde başka bir sürece ait olabilir.** `demo-m1.mjs` vitrini 8788'de açar;
   meşgulse `VITRIN_PORT=18xxx node demo-m1.mjs` ile çalıştır. Hub `PORT=0` ile kendine
   port alır, çakışmaz.
