@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sahne Vitrini</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<canvas id="scene" aria-label="3B sahne"></canvas>
+<header class="hud">
+  <div>
+    <h1>Sahne Vitrini</h1>
+    <p class="sub">Merge edilen objeler · statik bundle</p>
+  </div>
+  <div class="hint">
+    <span>Sürükle: döndür</span>
+    <span>Tekerlek: yakınlaş</span>
+    <span id="count" class="count">yükleniyor…</span>
+  </div>
+</header>
+<div id="status" class="status" role="status">Sahne yükleniyor…</div>
+<ul id="legend" class="legend" aria-label="Objeler"></ul>
+<noscript><p class="status">Bu sahne için JavaScript gerekir.</p></noscript>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

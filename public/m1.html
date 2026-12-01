@@ -1,0 +1,930 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sahne Odası — Kumanda</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0a0e14;
+    --panel: #0f151e;
+    --panel-2: #0b1119;
+    --border: #1e2a38;
+    --text: #e7eef6;
+    --muted: #8fa0b4;
+    --dim: #63748a;
+    --green: #34d399;
+    --amber: #f59e0b;
+    --red: #f87171;
+    --blue: #60a5fa;
+    --violet: #a78bfa;
+    --gold: #e9c46a;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: radial-gradient(1100px 520px at 15% -10%, #131e2b 0%, var(--bg) 55%);
+    color: var(--text);
+    font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: 0.2px; }
+  h1 { font-size: 18px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); margin-bottom: 10px; }
+  h3 { font-size: 14px; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px;
+    padding: 12px 18px; border-bottom: 1px solid var(--border);
+    background: rgba(15, 21, 30, 0.94); backdrop-filter: blur(6px);
+    position: sticky; top: 0; z-index: 20;
+  }
+  .brand { display: flex; flex-direction: column; gap: 2px; min-width: 190px; }
+  .brand .sub { color: var(--muted); font-size: 12px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tab-btn {
+    background: transparent; color: var(--muted); border: 1px solid var(--border);
+    border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .tab-btn:hover { color: var(--text); border-color: #2c3e52; }
+  .tab-btn.active { background: #172233; color: var(--text); border-color: #2f5175; }
+  .right { margin-left: auto; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .vitrin-link { color: var(--gold); text-decoration: none; font-size: 13px; border: 1px solid #6b5720; padding: 5px 11px; border-radius: 999px; }
+  .vitrin-link:hover { background: #2a2210; }
+  .conn { font-size: 12px; color: var(--muted); }
+  .conn.ok { color: #6ee7b7; }
+  .conn.warn { color: #fbbf24; }
+  .conn.bad { color: #f87171; }
+  .user { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .role { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--gold); }
+  .login { display: flex; gap: 6px; flex-wrap: wrap; }
+  input, select, textarea {
+    background: #0b1119; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 10px; font: inherit;
+  }
+  input:focus, select:focus, textarea:focus { outline: 1px solid #2f5175; }
+  textarea { width: 100%; resize: vertical; min-height: 64px; }
+  button {
+    background: #1d4ed8; color: #fff; border: 0; border-radius: 8px;
+    padding: 7px 13px; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  button:hover { background: #2563eb; }
+  button:disabled { opacity: 0.55; cursor: progress; }
+  button.ghost { background: transparent; border: 1px solid var(--border); color: var(--muted); }
+  button.ghost:hover { color: var(--text); background: #121a26; }
+  button.danger { background: #b91c1c; }
+  button.danger:hover { background: #dc2626; }
+  button.gold { background: #b45309; }
+  button.gold:hover { background: #d97706; }
+  .banner {
+    flex-basis: 100%; border: 1px solid #7f1d1d; background: #2a0e0e; color: #fecaca;
+    padding: 8px 12px; border-radius: 8px; font-size: 13px;
+  }
+  .banner.ok { border-color: #065f46; background: #062b22; color: #a7f3d0; }
+  .banner[hidden] { display: none; }
+  main { padding: 16px 18px 28px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .tab-panel[hidden] { display: none; }
+  .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+  .task-card { border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px; background: var(--panel-2); }
+  .task-card .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .task-card .title { font-weight: 650; margin-top: 8px; }
+  .task-card .meta { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px 12px; color: var(--muted); font-size: 12px; }
+  .badge { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; border: 1px solid; white-space: nowrap; }
+  .badge.deterministic { color: #93c5fd; border-color: #1e3a8a; background: #0c1a33; }
+  .badge.judgment { color: #d8b4fe; border-color: #4c1d95; background: #1b1030; }
+  .badge.spike { color: #fcd34d; border-color: #78350f; background: #2a1c07; }
+  .status { font-size: 11.5px; font-weight: 650; padding: 3px 9px; border-radius: 999px; border: 1px solid; }
+  .status.open { color: #7dd3fc; border-color: #075985; background: #06283a; }
+  .status.merged { color: #6ee7b7; border-color: #065f46; background: #062b22; }
+  .status.decided { color: #fcd34d; border-color: #78350f; background: #2a1c07; }
+  .status.submitted { color: #bfdbfe; border-color: #1e40af; background: #0b1a33; }
+  .status.rejected { color: #fca5a5; border-color: #7f1d1d; background: #2a0e0e; }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  .empty { color: var(--muted); font-size: 13px; padding: 18px 6px; border: 1px dashed var(--border); border-radius: 10px; text-align: center; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 9px; border-bottom: 1px solid #16202c; vertical-align: top; }
+  th { color: var(--muted); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+  tr:last-child td { border-bottom: 0; }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; color: #b6c6d8; }
+  .review-layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; }
+  .subpanel { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--panel-2); }
+  .subpanel + .subpanel { margin-top: 12px; }
+  .review-item { border-bottom: 1px solid #16202c; padding: 8px 0; }
+  .review-item:last-child { border-bottom: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+  .chip { font-size: 11.5px; border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; color: var(--muted); }
+  .chip b { color: var(--text); font-weight: 650; }
+  .rubric-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 10px 0; }
+  .rubric-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  .rubric-field select { width: 100%; }
+  .form-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  .report { white-space: pre-wrap; background: #070b10; border: 1px solid var(--border); border-radius: 8px; padding: 10px; max-height: 260px; overflow: auto; font-size: 12px; color: #cbd5e1; }
+  .events { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow: auto; }
+  .events li { display: grid; grid-template-columns: 70px 1fr; gap: 10px; padding: 6px 2px; border-bottom: 1px solid #16202c; font-size: 12.5px; }
+  .events li:last-child { border-bottom: 0; }
+  .events time { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .ev-good { color: #6ee7b7; }
+  .ev-bad { color: #fca5a5; }
+  .ev-exec { color: #fcd34d; }
+  .ev-info { color: #93c5fd; }
+  .ev-decision { color: #d8b4fe; }
+  .runner-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .runner { border: 1px solid var(--border); border-radius: 10px; padding: 11px 12px; background: var(--panel-2); }
+  .runner .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  .dot.working { background: var(--amber); box-shadow: 0 0 8px rgba(245, 158, 11, 0.7); }
+  .dot.idle { background: #64748b; }
+  .dot.offline { background: var(--red); }
+  .runner .meta { margin-top: 7px; color: var(--muted); font-size: 12px; display: flex; flex-wrap: wrap; gap: 5px 14px; }
+  .runner .meta b { color: var(--text); font-weight: 600; }
+  .summary { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .summary .chip { font-size: 12px; }
+  .split { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 14px; }
+  @media (max-width: 980px) {
+    .review-layout, .split { grid-template-columns: 1fr; }
+    .right { margin-left: 0; }
+  }
+  @media (max-width: 600px) {
+    header { padding: 10px 12px; }
+    main { padding: 12px 12px 22px; }
+    .brand { min-width: 140px; }
+    h1 { font-size: 16px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Sahne Odası</h1>
+    <span class="sub">oda: <span id="roomName">—</span> · <span id="repoInfo">repo yok</span></span>
+  </div>
+  <nav class="tabs" aria-label="Paneller">
+    <button class="tab-btn active" data-tab="gorevler" type="button">Görevler</button>
+    <button class="tab-btn" data-tab="adaylar" type="button">Adaylar</button>
+    <button class="tab-btn" data-tab="inceleme" type="button">İnceleme</button>
+    <button class="tab-btn" data-tab="olaylar" type="button">Olay Akışı</button>
+    <button class="tab-btn" data-tab="runnerlar" type="button">Runner'lar</button>
+  </nav>
+  <div class="right">
+    <a id="vitrinLink" class="vitrin-link" href="#" target="_blank" rel="noopener">Vitrin ↗</a>
+    <span id="conn" class="conn">bağlanıyor…</span>
+    <div id="userBox">
+      <form id="loginForm" class="login" autocomplete="off">
+        <input id="inviteInput" placeholder="Davet kodu" aria-label="Davet kodu" size="14" />
+        <input id="nameInput" placeholder="Adınız" aria-label="Adınız" size="10" />
+        <button type="submit">Giriş</button>
+      </form>
+      <div id="userInfo" class="user" hidden>
+        <span id="userName"></span>
+        <span id="userRole" class="role"></span>
+        <button id="logoutBtn" class="ghost" type="button">Çıkış</button>
+      </div>
+    </div>
+  </div>
+  <div id="banner" class="banner" hidden></div>
+</header>
+
+<main>
+  <section id="tab-gorevler" class="tab-panel">
+    <div class="panel">
+      <h2>Görevler</h2>
+      <div id="taskList" class="grid-cards"></div>
+      <div id="taskEmpty" class="empty" hidden>Henüz görev yok. Owner, <code>POST /api/tasks</code> ile görev açar.</div>
+    </div>
+  </section>
+
+  <section id="tab-adaylar" class="tab-panel" hidden>
+    <div class="panel">
+      <h2>Adaylar</h2>
+      <div id="candidateWrap">
+        <table>
+          <thead>
+            <tr><th>Görev</th><th>Üretici</th><th>Beyan</th><th>base_sha</th><th>Durum</th><th>İnceleme</th></tr>
+          </thead>
+          <tbody id="candidateBody"></tbody>
+        </table>
+      </div>
+      <div id="candidateEmpty" class="empty" hidden>Henüz aday yok. Beyanlar aday gönderdiğinde burada görünür.</div>
+    </div>
+  </section>
+
+  <section id="tab-inceleme" class="tab-panel" hidden>
+    <div class="panel">
+      <h2>İnceleme</h2>
+      <div id="reviewEmpty" class="empty" hidden>İncelenecek aday yok. Muglak görev adayı veya spike raporu bekleniyor.</div>
+      <div id="reviewLayout" class="review-layout" hidden>
+        <div>
+          <div class="subpanel">
+            <div class="form-row">
+              <label for="candidateSelect" class="muted">Aday</label>
+              <select id="candidateSelect"></select>
+              <button id="filesBtn" class="ghost" type="button">Dosyaları Gör</button>
+            </div>
+            <div id="candidateMeta" class="muted" style="margin-top:8px"></div>
+            <div id="reviewList" style="margin-top:10px"></div>
+            <div id="reviewSummary" class="summary"></div>
+          </div>
+          <div id="reviewFormWrap" class="subpanel" hidden>
+            <h3>Rubrik puanı</h3>
+            <p class="muted" id="reviewHint"></p>
+            <div id="rubricInputs" class="rubric-grid"></div>
+            <textarea id="reviewComment" placeholder="Yorum (isteğe bağlı)" aria-label="Yorum"></textarea>
+            <div class="form-row">
+              <button id="reviewSubmit" type="button">İncelemeyi Gönder</button>
+            </div>
+          </div>
+          <div id="decisionWrap" class="subpanel" hidden>
+            <h3>Owner kararı</h3>
+            <p class="muted" id="decisionHint"></p>
+            <textarea id="decisionNote" placeholder="Karar notu" aria-label="Karar notu"></textarea>
+            <div id="decisionButtons" class="form-row"></div>
+          </div>
+        </div>
+        <div class="subpanel">
+          <h3>Dosyalar</h3>
+          <p class="muted">Adayın gönderdiği dosyalar.</p>
+          <pre id="reportView" class="report">Dosyaları görmek için “Dosyaları Gör”.</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-olaylar" class="tab-panel" hidden>
+    <div class="panel">
+      <h2>Olay Akışı <span class="muted" id="eventCount" style="text-transform:none;letter-spacing:0"></span></h2>
+      <ol id="eventList" class="events"></ol>
+      <div id="eventEmpty" class="empty" hidden>Henüz olay yok.</div>
+    </div>
+  </section>
+
+  <section id="tab-runnerlar" class="tab-panel" hidden>
+    <div class="panel">
+      <h2>Runner'lar</h2>
+      <div id="runnerList" class="runner-list"></div>
+      <div id="runnerEmpty" class="empty" hidden>Henüz runner yok. <code>POST /api/runners</code> ile kayıt açın, <code>runner-m1.js</code> çalıştırın.</div>
+      <p class="muted" id="configLine" style="margin:12px 0 0"></p>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var TYPE_LABEL = { deterministic: 'Deterministik', judgment: 'Muglak', spike: 'Spike' };
+  var TASK_STATUS = { open: 'Açık', accepted: 'Kabul edildi', merged: 'Birleşti', decided: 'Karar verildi', closed: 'Kapandı' };
+  var CANDIDATE_STATUS = { submitted: 'Gönderildi', merged: 'Birleşti', rejected: 'Reddedildi', decided: 'Karar verildi' };
+  var RUNNER_STATUS = { working: 'Çalışıyor', idle: 'Boşta', offline: 'Çevrimdışı' };
+  var REASONS = {
+    'auth-required': 'Giriş gerekli.',
+    forbidden: 'Bu işlem için yetkiniz yok.',
+    'invite-invalid': 'Davet geçersiz veya kullanılmış.',
+    'name-taken': 'Bu isim zaten kayıtlı.',
+    'reviews-insufficient': 'En az 2 farklı reviewer gerekli.',
+    insufficient_human: 'En az 2 farklı insan oyu gerekli (aynı human_id tek oy sayılır).',
+    insufficient_family: 'En az 2 farklı model ailesi oyu gerekli.',
+    'rationale-required': 'Karar gerekçesi (rationale) gerekli.',
+    'decision-required': 'Önce karar kaydı gerekli.',
+    'task-not-accepted': 'Görev kabul durumunda değil.',
+    'review-duplicate': 'Bu görev için aynı aile/principal zaten oy verdi.',
+    'score-below': 'Rubrik ortalaması 3.5 altında.',
+    veto: 'Veto var: bir kriter 1 puan aldı.',
+    'self-review': 'Üretici kendi adayını inceleyemez.',
+    'self-approve': 'Üretici kendi işini onaylayamaz.',
+    'already_decided': 'Aday zaten karara bağlandı.',
+    'task-closed': 'Görev kapalı.',
+    'candidate-closed': 'Aday kapalı.',
+    'gate-tests-failed': 'Gate testleri geçmedi.',
+    'note-required': 'Karar notu gerekli.',
+    'candidate-required': 'Aday seçin.',
+    'task-type': 'Bu görev tipi bu işlemi desteklemiyor.'
+  };
+
+  var token = null;
+  var me = null;
+  var state = null;
+  var selectedCandidate = null;
+  var lastCandidateKey = '';
+  var lastEventId = -1;
+  var reportShownFor = null;
+
+  function loadAuth() {
+    try {
+      var raw = localStorage.getItem('agent-room.m1');
+      if (!raw) return;
+      var parsed = JSON.parse(raw);
+      if (parsed && parsed.token && parsed.principal) {
+        token = parsed.token;
+        me = parsed.principal;
+      }
+    } catch (err) {}
+  }
+
+  function saveAuth(value) {
+    token = value ? value.token : null;
+    me = value ? value.principal : null;
+    try {
+      if (value) localStorage.setItem('agent-room.m1', JSON.stringify(value));
+      else localStorage.removeItem('agent-room.m1');
+    } catch (err) {}
+    renderUser();
+  }
+
+  function api(method, path, body) {
+    var headers = {};
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    if (token) headers.authorization = 'Bearer ' + token;
+    return fetch(path, {
+      method: method,
+      headers: headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var parsed = null;
+        if (text) {
+          try {
+            parsed = JSON.parse(text);
+          } catch (err) {}
+        }
+        return { status: res.status, body: parsed };
+      });
+    });
+  }
+
+  function showNotice(message, ok) {
+    var banner = $('banner');
+    banner.textContent = message;
+    banner.className = 'banner' + (ok ? ' ok' : '');
+    banner.hidden = false;
+  }
+
+  function showError(result) {
+    var body = result.body || {};
+    var reason = body.reason ? REASONS[body.reason] || body.reason : '';
+    showNotice(body.error || ('HTTP ' + result.status) + (reason ? ' — ' + reason : ''), false);
+  }
+
+  function clearNotice() {
+    $('banner').hidden = true;
+  }
+
+  function node(tag, className, text) {
+    var element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text !== undefined && text !== null) element.textContent = String(text);
+    return element;
+  }
+
+  function formatClock(ts) {
+    return new Date(ts).toLocaleTimeString('tr-TR', { hour12: false });
+  }
+
+  function shortSha(sha) {
+    return sha ? String(sha).slice(0, 8) : '—';
+  }
+
+  function taskById(id) {
+    if (!state) return null;
+    for (var i = 0; i < state.tasks.length; i += 1) if (state.tasks[i].id === id) return state.tasks[i];
+    return null;
+  }
+
+  function renderUser() {
+    var logged = Boolean(token && me);
+    $('loginForm').hidden = logged;
+    $('userInfo').hidden = !logged;
+    if (logged) {
+      $('userName').textContent = me.name;
+      $('userRole').textContent = me.role;
+    }
+  }
+
+  function renderHeader() {
+    if (!state) return;
+    var room = state.room;
+    if (!room) {
+      $('roomName').textContent = 'oda yok';
+      $('repoInfo').textContent = 'repo yok';
+      return;
+    }
+    $('roomName').textContent = room.name;
+    var repo = room.repo || {};
+    $('repoInfo').textContent = 'main ' + shortSha(repo.mainSha) + ' · ' + (repo.commitCount || 0) + ' commit';
+    var url = state.config && state.config.vitrinUrl;
+    if (url) $('vitrinLink').href = url;
+  }
+
+  function renderTasks() {
+    var list = $('taskList');
+    list.replaceChildren();
+    var tasks = state ? state.tasks : [];
+    $('taskEmpty').hidden = tasks.length > 0;
+    if (!tasks.length) return;
+    for (var i = 0; i < tasks.length; i += 1) {
+      var task = tasks[i];
+      var card = node('div', 'task-card');
+      var row = node('div', 'row');
+      row.appendChild(node('span', 'badge ' + task.type, TYPE_LABEL[task.type] || task.type));
+      row.appendChild(node('span', 'status ' + task.status, TASK_STATUS[task.status] || task.status));
+      card.appendChild(row);
+      card.appendChild(node('div', 'title', task.title));
+      var meta = node('div', 'meta');
+      meta.appendChild(node('span', '', 'aday: ' + task.candidateCount));
+      if (task.mergedSha) meta.appendChild(node('span', '', 'merge: ' + shortSha(task.mergedSha)));
+      if (task.winnerEpoch) meta.appendChild(node('span', '', 'kazanan epoch: ' + task.winnerEpoch));
+      if (task.spec && task.spec.objectId) meta.appendChild(node('span', 'mono', task.spec.objectId));
+      if (task.spec && task.spec.count) meta.appendChild(node('span', '', 'obje hedefi: ' + task.spec.count));
+      card.appendChild(meta);
+      if (task.decision) {
+        var decision = task.decision;
+        var noteText = decision.rationale || decision.note;
+        var note = noteText ? ' · ' + noteText : '';
+        card.appendChild(node('p', 'muted', 'Karar: ' + (decision.action || '') + note));
+      }
+      list.appendChild(card);
+    }
+  }
+
+  function renderCandidates() {
+    var body = $('candidateBody');
+    body.replaceChildren();
+    var candidates = state ? state.candidates : [];
+    $('candidateWrap').hidden = candidates.length === 0;
+    $('candidateEmpty').hidden = candidates.length > 0;
+    for (var i = 0; i < candidates.length; i += 1) {
+      var candidate = candidates[i];
+      var task = taskById(candidate.taskId);
+      var tr = document.createElement('tr');
+      tr.appendChild(node('td', '', task ? task.title : candidate.taskId));
+      tr.appendChild(node('td', '', candidate.producer || '—'));
+      tr.appendChild(node('td', 'mono', candidate.brain || 'http'));
+      tr.appendChild(node('td', 'mono', shortSha(candidate.baseSha)));
+      var statusCell = node('td', '', '');
+      statusCell.appendChild(node('span', 'status ' + candidate.status, CANDIDATE_STATUS[candidate.status] || candidate.status));
+      tr.appendChild(statusCell);
+      var summary = candidate.reviewSummary;
+      var reviewText = summary && summary.reviews ? (summary.average + ' · ' + summary.distinctReviewers + ' reviewer') : '—';
+      tr.appendChild(node('td', '', reviewText));
+      body.appendChild(tr);
+    }
+  }
+
+  function candidateOptions() {
+    if (!state) return [];
+    var list = [];
+    for (var i = 0; i < state.candidates.length; i += 1) {
+      var candidate = state.candidates[i];
+      var task = taskById(candidate.taskId);
+      if (!task) continue;
+      if (task.type !== 'judgment' && task.type !== 'spike') continue;
+      list.push({ candidate: candidate, task: task });
+    }
+    return list;
+  }
+
+  function ensureSelection(options) {
+    var ids = {};
+    for (var i = 0; i < options.length; i += 1) ids[options[i].candidate.id] = true;
+    if (!selectedCandidate || !ids[selectedCandidate]) {
+      var preferred = null;
+      for (var j = 0; j < options.length; j += 1) {
+        if (options[j].candidate.status === 'submitted') { preferred = options[j].candidate.id; break; }
+      }
+      selectedCandidate = preferred || (options.length ? options[0].candidate.id : null);
+      reportShownFor = null;
+    }
+  }
+
+  function renderReview() {
+    var options = candidateOptions();
+    var layout = $('reviewLayout');
+    var empty = $('reviewEmpty');
+    layout.hidden = options.length === 0;
+    empty.hidden = options.length > 0;
+    if (!options.length) return;
+    ensureSelection(options);
+
+    var key = options.map(function (item) { return item.candidate.id + ':' + item.candidate.status; }).join('|');
+    var select = $('candidateSelect');
+    if (key !== lastCandidateKey) {
+      lastCandidateKey = key;
+      select.replaceChildren();
+      for (var i = 0; i < options.length; i += 1) {
+        var item = options[i];
+        var option = document.createElement('option');
+        option.value = item.candidate.id;
+        option.textContent = item.task.title + ' · ' + (item.candidate.producer || '?') + ' · ' + (CANDIDATE_STATUS[item.candidate.status] || item.candidate.status);
+        select.appendChild(option);
+      }
+    }
+    select.value = selectedCandidate;
+
+    var found = null;
+    for (var j = 0; j < options.length; j += 1) if (options[j].candidate.id === selectedCandidate) found = options[j];
+    if (!found) return;
+    var candidate = found.candidate;
+    var task = found.task;
+
+    $('candidateMeta').textContent = TYPE_LABEL[task.type] + ' · ' + task.title + ' · üretici ' + (candidate.producer || '?') +
+      ' · base ' + shortSha(candidate.baseSha) + ' · fence ' + candidate.fenceSeq;
+
+    var reviewList = $('reviewList');
+    reviewList.replaceChildren();
+    var reviews = [];
+    if (state) {
+      for (var k = 0; k < state.reviews.length; k += 1) if (state.reviews[k].candidateId === candidate.id) reviews.push(state.reviews[k]);
+    }
+    if (!reviews.length) {
+      reviewList.appendChild(node('p', 'muted', task.type === 'spike' ? 'Spike raporu için rubrik puanı kullanılmaz; karar notu yeterli.' : 'Henüz inceleme yok.'));
+    }
+    for (var r = 0; r < reviews.length; r += 1) {
+      var review = reviews[r];
+      var itemBox = node('div', 'review-item');
+      var head = node('div', '');
+      head.appendChild(node('b', '', review.reviewer || review.reviewerId));
+      head.appendChild(node('span', 'muted', ' · ' + (review.modelFamily || '?') + ' · ' + (review.humanId || '?') + ' · ortalama ' + review.average));
+      itemBox.appendChild(head);
+      var chips = node('div', 'chips');
+      if (state && state.config) {
+        for (var c = 0; c < state.config.rubric.length; c += 1) {
+          var criterion = state.config.rubric[c];
+          chips.appendChild(node('span', 'chip', criterion.label + ' ')).appendChild(node('b', '', review.scores[criterion.key]));
+        }
+      }
+      itemBox.appendChild(chips);
+      if (review.comment) itemBox.appendChild(node('p', 'muted', review.comment));
+      reviewList.appendChild(itemBox);
+    }
+
+    var summaryBox = $('reviewSummary');
+    summaryBox.replaceChildren();
+    var summary = candidate.reviewSummary || { reviews: 0, distinctReviewers: 0, average: 0, veto: false };
+    summaryBox.appendChild(node('span', 'chip', 'ham inceleme: ' + summary.reviews));
+    summaryBox.appendChild(node('span', 'chip', 'efektif oy: ' + summary.effectiveVotes));
+    summaryBox.appendChild(node('span', 'chip', 'insan: ' + summary.distinctHumans));
+    summaryBox.appendChild(node('span', 'chip', 'aile: ' + summary.distinctFamilies));
+    summaryBox.appendChild(node('span', 'chip', 'ortalama: ' + summary.average));
+    summaryBox.appendChild(node('span', 'chip', summary.veto ? 'VETO' : 'veto yok'));
+
+    var formWrap = $('reviewFormWrap');
+    var hint = $('reviewHint');
+    var canReview = task.type === 'judgment' && candidate.status === 'submitted' && token && me &&
+      me.role !== 'viewer' && me.id !== candidate.producerId;
+    formWrap.hidden = !canReview;
+    if (canReview) hint.textContent = 'Puanlar 1-5; eşik ve veto owner kararında uygulanır.';
+    else if (!token) hint.textContent = 'İnceleme yazmak için giriş yapın.';
+    else if (me && me.id === candidate.producerId) hint.textContent = 'Üretici kendi adayını inceleyemez (403).';
+    else if (task.type === 'spike') hint.textContent = 'Spike raporu rubrikle puanlanmaz.';
+    else if (candidate.status !== 'submitted') hint.textContent = 'Aday kapalı; inceleme eklenemez.';
+
+    var decisionWrap = $('decisionWrap');
+    var canDecide = token && me && me.role === 'owner' && candidate.status === 'submitted' &&
+      (task.status === 'open');
+    var hasDecide = false;
+    if (state) {
+      for (var d = 0; d < state.decisions.length; d += 1) {
+        if (state.decisions[d].taskId === task.id && state.decisions[d].action === 'decide') hasDecide = true;
+      }
+    }
+    var canClose = token && me && me.role === 'owner' && task.type === 'spike' &&
+      task.status === 'accepted' && candidate.status === 'decided' && hasDecide;
+    decisionWrap.hidden = !canDecide && !canClose;
+    if (canDecide || canClose) {
+      $('decisionHint').textContent = canClose
+        ? 'Karar kaydedildi; spike görevi task.close ile kapanır, merge yok.'
+        : task.type === 'judgment'
+          ? 'Onay için en az 2 farklı insan, 2 farklı model ailesi, ortalama ≥ 3.5 ve veto yok.'
+          : 'Spike kararı merge etmez; yalnız karar kaydı üretir.';
+      var buttons = $('decisionButtons');
+      buttons.replaceChildren();
+      if (canClose) {
+        var close = node('button', 'gold', 'Görevi Kapat');
+        close.type = 'button';
+        close.addEventListener('click', function () { closeTask(task.id); });
+        buttons.appendChild(close);
+      } else if (task.type === 'judgment') {
+        var approve = node('button', '', 'Onayla');
+        approve.type = 'button';
+        approve.addEventListener('click', function () { submitDecision('approve'); });
+        var reject = node('button', 'danger', 'Reddet');
+        reject.type = 'button';
+        reject.addEventListener('click', function () { submitDecision('reject'); });
+        buttons.appendChild(approve);
+        buttons.appendChild(reject);
+      } else {
+        var decide = node('button', 'gold', 'Kararı Kaydet');
+        decide.type = 'button';
+        decide.addEventListener('click', function () { submitDecision('decide'); });
+        buttons.appendChild(decide);
+      }
+    }
+
+    var filesBtn = $('filesBtn');
+    filesBtn.disabled = !token;
+    if (reportShownFor !== candidate.id) {
+      $('reportView').textContent = token ? 'Dosyaları görmek için “Dosyaları Gör”.' : 'Dosyaları görmek için giriş yapın.';
+      reportShownFor = null;
+    }
+  }
+
+  function renderEvents() {
+    var list = $('eventList');
+    var events = state ? state.events : [];
+    $('eventEmpty').hidden = events.length > 0;
+    $('eventCount').textContent = state ? '(toplam ' + state.eventCount + ')' : '';
+    var newest = events.length ? events[events.length - 1].id : -1;
+    if (newest === lastEventId) return;
+    lastEventId = newest;
+    list.replaceChildren();
+    for (var i = events.length - 1; i >= 0; i -= 1) {
+      var event = events[i];
+      var item = document.createElement('li');
+      item.appendChild(node('time', '', formatClock(event.ts)));
+      var text = describeEvent(event);
+      item.appendChild(node('span', text.cls, text.text));
+      list.appendChild(item);
+    }
+  }
+
+  function describeEvent(event) {
+    var d = event.data || {};
+    switch (event.type) {
+      case 'principal.joined': return { cls: 'ev-info', text: d.name + ' odaya katıldı (' + d.role + ')' };
+      case 'invite.created': return { cls: 'ev-info', text: 'Yeni davet: ' + d.role };
+      case 'room.created': return { cls: 'ev-info', text: 'Oda açıldı: ' + d.name + ' (main ' + shortSha(d.mainSha) + ')' };
+      case 'task.created': return { cls: 'ev-info', text: 'Görev açıldı: ' + d.title + ' [' + TYPE_LABEL[d.type] + ']' };
+      case 'brain.claimed': return { cls: 'ev-info', text: d.name + ' beyan etti → ' + shortSha(d.taskId) };
+      case 'candidate.submitted': return { cls: 'ev-info', text: d.producer + ' aday gönderdi (' + (d.brain || 'http') + ', ' + (d.paths || []).length + ' dosya)' };
+      case 'candidate.rejected': return { cls: 'ev-bad', text: 'Aday reddedildi: ' + (d.reason || '') };
+      case 'candidate.merged': return { cls: 'ev-good', text: 'Aday birleşti: ' + shortSha(d.sha) };
+      case 'candidate.decided': return { cls: 'ev-decision', text: 'Spike raporu karara bağlandı' };
+      case 'exec.leased': return { cls: 'ev-exec', text: d.runnerId + ' doğrulama aldı (fence ' + d.fence + ')' };
+      case 'exec.expired': return { cls: 'ev-exec', text: d.runnerId + ' lease düştü (fence ' + d.fence + ')' };
+      case 'exec.submitted': return { cls: 'ev-exec', text: d.runnerId + ' sonuç gönderdi: ' + (d.passed ? 'geçti' : 'kaldı') };
+      case 'gate.passed': return { cls: 'ev-good', text: 'Gate geçti: ' + shortSha(d.sha) + ' (' + (d.tests ? d.tests.pass : '?') + ' test)' };
+      case 'gate.failed': return { cls: 'ev-bad', text: 'Gate kaldı: ' + (d.reason || '') };
+      case 'review.submitted': return { cls: 'ev-decision', text: d.reviewer + ' inceleme yazdı (ortalama ' + d.average + ')' };
+      case 'decision.recorded': return { cls: 'ev-decision', text: 'Karar kaydı: ' + d.action + (d.note ? ' — ' + d.note : '') };
+      case 'task.merged': return { cls: 'ev-good', text: 'Görev merge edildi: ' + shortSha(d.sha) };
+      case 'task.decided': return { cls: 'ev-decision', text: 'Görev karara bağlandı (merge yok)' };
+      case 'task.close': return { cls: 'ev-decision', text: 'Görev kapatıldı (merge yok): ' + (d.rationale || '') };
+      case 'task.closed': return { cls: 'ev-decision', text: 'Görev kapatıldı (merge yok): ' + (d.rationale || '') };
+      case 'runner.registered': return { cls: 'ev-info', text: d.runnerId + ' kayıt oldu' };
+      case 'runner.online': return { cls: 'ev-info', text: d.runnerId + ' yeniden bağlandı' };
+      case 'runner.lost': return { cls: 'ev-bad', text: d.runnerId + ' bağlantısı kesildi' };
+      default: return { cls: '', text: event.type };
+    }
+  }
+
+  function renderRunners() {
+    var list = $('runnerList');
+    list.replaceChildren();
+    var runners = state ? state.runners : [];
+    $('runnerEmpty').hidden = runners.length > 0;
+    for (var i = 0; i < runners.length; i += 1) {
+      var runner = runners[i];
+      var card = node('div', 'runner');
+      var top = node('div', 'top');
+      var left = node('span', '');
+      var dot = node('i', 'dot ' + runner.status);
+      left.appendChild(dot);
+      left.appendChild(node('b', '', runner.id));
+      top.appendChild(left);
+      top.appendChild(node('span', 'muted', RUNNER_STATUS[runner.status] || runner.status));
+      card.appendChild(top);
+      var meta = node('div', 'meta');
+      meta.appendChild(node('span', '', 'doğrulama: ')).appendChild(node('b', '', runner.verified || 0));
+      if (runner.currentExec) {
+        meta.appendChild(node('span', '', 'fence: ')).appendChild(node('b', '', runner.currentExec.fence));
+        var target = taskById(runner.currentExec.targetId);
+        meta.appendChild(node('span', '', 'iş: ')).appendChild(node('b', '', target ? target.title : runner.currentExec.targetId));
+      } else {
+        meta.appendChild(node('span', '', 'iş: ')).appendChild(node('b', '', '—'));
+      }
+      meta.appendChild(node('span', '', 'son görülme: ')).appendChild(node('b', '', runner.lastSeen ? formatClock(runner.lastSeen) : '—'));
+      card.appendChild(meta);
+      list.appendChild(card);
+    }
+    var config = state ? state.config : null;
+    $('configLine').textContent = config
+      ? 'lease ' + config.leaseMs + ' ms · heartbeat ' + config.heartbeatMs + ' ms · roller: ' + config.roles.join(', ')
+      : '';
+  }
+
+  function render() {
+    renderHeader();
+    renderTasks();
+    renderCandidates();
+    renderReview();
+    renderEvents();
+    renderRunners();
+  }
+
+  function fetchState() {
+    return api('GET', '/api/state').then(function (result) {
+      if (result.status !== 200) throw new Error('state HTTP ' + result.status);
+      state = result.body;
+      if (state.me) {
+        me = state.me;
+        if (token) saveAuth({ token: token, principal: me });
+      }
+      render();
+    });
+  }
+
+  function selectTab(name) {
+    var buttons = document.querySelectorAll('.tab-btn');
+    for (var i = 0; i < buttons.length; i += 1) {
+      var active = buttons[i].getAttribute('data-tab') === name;
+      buttons[i].classList.toggle('active', active);
+    }
+    var panels = document.querySelectorAll('.tab-panel');
+    for (var j = 0; j < panels.length; j += 1) panels[j].hidden = panels[j].id !== 'tab-' + name;
+  }
+
+  function submitReview() {
+    var candidate = null;
+    if (state) {
+      for (var i = 0; i < state.candidates.length; i += 1) if (state.candidates[i].id === selectedCandidate) candidate = state.candidates[i];
+    }
+    if (!candidate) { showNotice('Önce aday seçin.', false); return; }
+    var scores = {};
+    var selects = document.querySelectorAll('#rubricInputs select');
+    for (var j = 0; j < selects.length; j += 1) scores[selects[j].getAttribute('data-key')] = Number(selects[j].value);
+    var comment = $('reviewComment').value;
+    $('reviewSubmit').disabled = true;
+    api('POST', '/api/reviews', { candidateId: candidate.id, scores: scores, comment: comment }).then(function (result) {
+      $('reviewSubmit').disabled = false;
+      if (result.status !== 201) { showError(result); return; }
+      $('reviewComment').value = '';
+      showNotice('İnceleme kaydedildi.', true);
+      fetchState();
+    }).catch(function (err) {
+      $('reviewSubmit').disabled = false;
+      showNotice('İnceleme gönderilemedi: ' + err.message, false);
+    });
+  }
+
+  function submitDecision(action) {
+    var candidate = null;
+    var task = null;
+    if (state) {
+      for (var i = 0; i < state.candidates.length; i += 1) {
+        if (state.candidates[i].id === selectedCandidate) candidate = state.candidates[i];
+      }
+      if (candidate) task = taskById(candidate.taskId);
+    }
+    if (!candidate || !task) { showNotice('Önce aday seçin.', false); return; }
+    var note = $('decisionNote').value;
+    if (!note.trim()) { showNotice('Karar gerekçesi (rationale) gerekli.', false); return; }
+    api('POST', '/api/decisions', {
+      taskId: task.id,
+      candidateId: candidate.id,
+      action: action,
+      rationale: note || ('owner kararı: ' + action),
+    }).then(function (result) {
+      if (result.status !== 200) { showError(result); return; }
+      $('decisionNote').value = '';
+      showNotice('Karar kaydedildi.', true);
+      fetchState();
+    }).catch(function (err) {
+      showNotice('Karar gönderilemedi: ' + err.message, false);
+    });
+  }
+
+  function closeTask(taskId) {
+    var note = $('decisionNote').value;
+    api('POST', '/api/tasks/' + encodeURIComponent(taskId) + '/close', {
+      rationale: note || 'Spike görevi kapatıldı.',
+    }).then(function (result) {
+      if (result.status !== 200) { showError(result); return; }
+      $('decisionNote').value = '';
+      showNotice('Spike görevi kapatıldı (merge yok).', true);
+      fetchState();
+    }).catch(function (err) {
+      showNotice('Görev kapatılamadı: ' + err.message, false);
+    });
+  }
+
+  function loadFiles() {
+    if (!selectedCandidate) return;
+    if (!token) { showNotice('Dosyaları görmek için giriş yapın.', false); return; }
+    api('GET', '/api/candidates/' + encodeURIComponent(selectedCandidate) + '/files').then(function (result) {
+      if (result.status !== 200) { showError(result); return; }
+      var files = result.body.files || {};
+      var parts = [];
+      Object.keys(files).forEach(function (name) {
+        parts.push('== ' + name + ' ==\n' + files[name]);
+      });
+      $('reportView').textContent = parts.join('\n\n') || '(dosya yok)';
+      reportShownFor = selectedCandidate;
+    }).catch(function (err) {
+      showNotice('Dosyalar alınamadı: ' + err.message, false);
+    });
+  }
+
+  function buildRubricInputs() {
+    var wrap = $('rubricInputs');
+    wrap.replaceChildren();
+    var rubric = state && state.config ? state.config.rubric : [
+      { key: 'denge', label: 'Denge' },
+      { key: 'palet', label: 'Palet uyumu' },
+      { key: 'bosluk', label: 'Boşluk kullanımı' },
+      { key: 'olcek', label: 'Ölçek tutarlılığı' },
+      { key: 'ozgunluk', label: 'Özgünlük' }
+    ];
+    for (var i = 0; i < rubric.length; i += 1) {
+      var field = node('label', 'rubric-field', rubric[i].label);
+      var select = document.createElement('select');
+      select.setAttribute('data-key', rubric[i].key);
+      for (var score = 1; score <= 5; score += 1) {
+        var option = document.createElement('option');
+        option.value = String(score);
+        option.textContent = String(score);
+        if (score === 4) option.selected = true;
+        select.appendChild(option);
+      }
+      field.appendChild(select);
+      wrap.appendChild(field);
+    }
+  }
+
+  var es = null;
+  function connectStream() {
+    if (es) es.close();
+    es = new EventSource('/api/stream');
+    es.addEventListener('state', function (event) {
+      try {
+        state = JSON.parse(event.data);
+        render();
+        $('conn').textContent = 'canlı';
+        $('conn').className = 'conn ok';
+      } catch (err) {
+        $('conn').textContent = 'bozuk veri';
+        $('conn').className = 'conn bad';
+      }
+    });
+    es.onopen = function () {
+      $('conn').textContent = 'canlı';
+      $('conn').className = 'conn ok';
+    };
+    es.onerror = function () {
+      $('conn').textContent = 'yeniden bağlanıyor…';
+      $('conn').className = 'conn warn';
+    };
+  }
+
+  document.querySelectorAll('.tab-btn').forEach(function (button) {
+    button.addEventListener('click', function () { selectTab(button.getAttribute('data-tab')); });
+  });
+
+  $('candidateSelect').addEventListener('change', function (event) {
+    selectedCandidate = event.target.value;
+    reportShownFor = null;
+    renderReview();
+  });
+
+  $('reviewSubmit').addEventListener('click', submitReview);
+  $('filesBtn').addEventListener('click', loadFiles);
+
+  $('loginForm').addEventListener('submit', function (event) {
+    event.preventDefault();
+    var invite = $('inviteInput').value.trim();
+    var name = $('nameInput').value.trim();
+    if (!invite || !name) { showNotice('Davet kodu ve isim gerekli.', false); return; }
+    api('POST', '/api/auth/login', { invite: invite, name: name }).then(function (result) {
+      if (result.status !== 200) { showError(result); return; }
+      saveAuth({ token: result.body.token, principal: result.body.principal });
+      $('inviteInput').value = '';
+      $('nameInput').value = '';
+      showNotice('Giriş yapıldı: ' + result.body.principal.name + ' (' + result.body.principal.role + ')', true);
+      fetchState().catch(function (err) { showNotice(err.message, false); });
+    }).catch(function (err) {
+      showNotice('Giriş başarısız: ' + err.message, false);
+    });
+  });
+
+  $('logoutBtn').addEventListener('click', function () {
+    saveAuth(null);
+    showNotice('Çıkış yapıldı.', true);
+    fetchState().catch(function () {});
+  });
+
+  loadAuth();
+  renderUser();
+  buildRubricInputs();
+  fetchState().then(function () {
+    if (state && state.config) buildRubricInputs();
+  }).catch(function () {
+    $('conn').textContent = 'sunucuya ulaşılamıyor';
+    $('conn').className = 'conn bad';
+    showNotice('Sunucuya ulaşılamıyor. Hub çalışıyor mu?', false);
+    $('taskEmpty').hidden = false;
+  });
+  connectStream();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,50 @@
+:root {
+  color-scheme: dark;
+  --bg: #0a0d12;
+  --panel: rgba(14, 20, 28, 0.82);
+  --border: #223041;
+  --text: #e8eef5;
+  --muted: #8fa0b3;
+  --accent: #e9c46a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+body {
+  background: radial-gradient(1200px 700px at 30% 0%, #16202b 0%, var(--bg) 60%);
+  color: var(--text);
+  font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+}
+#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#scene:active { cursor: grabbing; }
+.hud {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 2;
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+  gap: 12px 24px; padding: 18px 22px; pointer-events: none;
+}
+h1 { margin: 0; font-size: 19px; letter-spacing: 0.4px; font-weight: 650; }
+.sub { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.hint { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; color: var(--muted); font-size: 12px; }
+.hint span { background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; }
+.hint .count { color: var(--accent); border-color: #5b4a1f; }
+.status {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3;
+  margin: 0; padding: 10px 16px; border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--border); color: var(--muted);
+  font-size: 13px; max-width: min(90vw, 460px); text-align: center;
+}
+.status.error { color: #fca5a5; border-color: #7f1d1d; }
+.legend {
+  position: fixed; left: 22px; bottom: 20px; z-index: 2; margin: 0; padding: 0;
+  list-style: none; display: flex; flex-wrap: wrap; gap: 6px; max-width: min(92vw, 720px);
+}
+.legend li {
+  display: inline-flex; align-items: center; gap: 7px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 999px;
+  padding: 4px 10px; font-size: 11.5px; color: var(--muted);
+}
+.legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+@media (max-width: 640px) {
+  .hud { padding: 12px 14px; }
+  h1 { font-size: 16px; }
+  .legend { left: 12px; bottom: 12px; }
+}

@@ -1,0 +1,311 @@
+# Agent Room — Sahne Odası (M1 + M1.5)
+
+Davet/kimlik, SQLite kalıcılığı, roller, gerçek git reposu, beyan (brain) ≠ runner ayrımı,
+**aday → Gate → tek merger → ff-only merge**, MCP stdio sunucusu, ayrı origin'de oynanabilir
+statik 3D vitrin ve **milestone yönetişimi** (öneri → oy → ratify → supersede).
+
+- `node demo-m1.mjs` → 8/8 PASS
+- `node demo-m1_5.mjs` → 10/10 PASS
+
+Mimari: `docs/ARCHITECTURE.md` (tek kanonik dosya). Denetim süreci: `docs/AUDIT-LOOP.md`.
+
+Dış bağımlılık yoktur: `node_modules` yok, CDN yok, build adımı yok. Tek vendor dosyası
+`vitrin/vendor/three.module.js` (three.js r160, MIT; kaynak: unpkg `three@0.160.0/build/three.module.js`).
+
+---
+
+## M1 — hızlı başlangıç
+
+```bash
+# 1) Hub (SQLite + API + SSE + pano) — varsayılan 8787
+node hub.js
+#    çıktıda BOOTSTRAP_INVITE <kod> ve HUB_READY <port> görünür
+
+# 2) Owner girişi ve oda açma
+TOKEN=$(curl -s localhost:8787/api/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"invite":"<BOOTSTRAP_INVITE>","name":"Deniz"}' | node -pe 'JSON.parse(fs.readFileSync(0)).token')
+
+curl -s localhost:8787/api/rooms -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' -d '{"name":"Sahne Odası"}'
+
+# 3) Vitrin — ayrı origin, varsayılan 8788
+node vitrin.js --repo data/rooms/<room-id>/repo.git --port 8788
+
+# 4) Runner kaydı + çalıştırma
+curl -s localhost:8787/api/runners -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' -d '{"runnerId":"runner-1"}'
+RUNNER_TOKEN=<token> node runner-m1.js --id runner-1 --hub http://127.0.0.1:8787
+
+# 5) Örnek beyan (aday üretir, yürütmez)
+AGENT_ROOM_TOKEN=$TOKEN AGENT_ROOM_HUB=http://127.0.0.1:8787 node brain.mjs
+```
+
+Tek komutla uçtan uca kabul senaryosu (hub + vitrin + 2 runner + MCP + 3 kullanıcı):
+
+```bash
+node demo-m1.mjs          # PASS 8/8, exit 0
+node demo-m1.mjs --keep   # veri dizinini korur (inceleme için)
+```
+
+Hub varsayılan olarak 8787'yi kullanır; başka bir port için `PORT=8790 node hub.js`.
+
+## Roller ve yetkiler
+
+| Rol | Yapabilir | Yapamaz |
+|---|---|---|
+| owner | oda, davet, görev, runner kaydı, **karar** | üretici olduğu adayı onaylamak |
+| maintainer | görev, runner kaydı, inceleme | owner kararı, davet |
+| contributor | beyan, aday, inceleme (kendi adayı hariç) | owner kararı, davet |
+| viewer | okuma | tüm yazmalar |
+
+Tüm yazma uçları `Authorization: Bearer <token>` ister; rol kontrolü sunucudadır. Üretici kendi
+adayını inceleyemez (403) ve owner bile kendi ürettiği adayı onaylayamaz (403). Owner davet
+oluştururken `human_id` ve `model_family` verir; bunlar principal'a ve oylara taşınır.
+
+## Görev tipleri
+
+- `deterministic` — obje şeması + sınırlar + repo testleri. Runner hızlı ön kontrol yapar; yayın
+  kararı Gate'te verilir, tek merger `--ff-only` merge eder.
+- `judgment` ("muglak") — 5 kriterli rubrik (denge, palet uyumu, boşluk kullanımı, ölçek tutarlılığı,
+  özgünlük), 1-5 puan; **≥2 farklı insan ve ≥2 farklı model ailesi** (üretici hariç), ortalama
+  **≥3.5**, veto yok (1 puan veto). Aynı `human_id`'li principal'lar tek oy sayılır (Sybil). Son
+  karar owner'ındır; karar ancak eşik sağlanınca merge eder.
+- `spike` — rapor adayı + karar kaydı; **merge yoktur**, repo commit sayısı değişmez. Karar kaydı
+  görevi kapatmaz; kapanış ayrı `POST /api/tasks/:id/close` ile (task.close) yapılır.
+
+## Beyan (brain) ≠ runner
+
+```
+brain  --POST /api/tasks/:id/claim-->  niyet kaydı (yürütmez)
+brain  --POST /api/candidates------->  aday (dosya seti + base_sha); aynı göreve N aday normaldir
+runner --POST /api/exec/claim------>  doğrulama lease'i (fence)
+runner  -- geçici worktree + test -->  hızlı ön kontrol
+runner --POST /api/exec/submit----->  sonuç; runner çıktısı YAYINLANMAZ
+hub     -- Gate (main + aday)------>  manifest + testler sıfırdan üretilir
+hub     -- tek merger ------------->  commit + git merge --ff-only + push
+```
+
+- **Fence hedefe bağlıdır:** `execs.target_type ('candidate'|'task')`, `target_id`, `fence`,
+  `UNIQUE(target_type, target_id, fence)`. Aday doğrulaması `candidates.fence_seq`'i artırır; aynı
+  göreve N aday paralel doğrulanır ve biri diğerini 409'a düşürmez. Doğrudan görev yürütmesi için
+  `tasks.exec_seq` şema olarak hazırdır; M1 akışı aday hedeflidir.
+- **Kazanan:** `tasks.winner_candidate_id` + `winner_epoch`. Atomik `UPDATE ... RETURNING` ile ilk
+  kabul epoch'u alır; geç gelen kabul `409 already_decided` olur ve diğer adaylar reddedilir.
+- **Gate otoritedir:** `scene.json` yalnız Gate/merger tarafından `objects/*.json`'dan üretilir;
+  aday `scene.json` yazamaz. Runner'ın ürettiği hiçbir çıktı doğrudan yayınlanmaz.
+- **Lease:** `lease_expires_at` UTC wall clock (epoch ms) olarak SQLite'ta tutulur. Hub açılışında
+  `now + 2*TTL` üstündeki lease `now + TTL`'e kısılır, geçmiştekiler expired sayılır.
+- **Secret yok:** M1'de secret/egress yoktur. Sidecar tasarımı yalnız L7 allowlist tünelidir; secret
+  ekleme hub tarafındaki egress proxy'nin işidir (bu dilimde uygulanmadı).
+
+## Olay zinciri ve oy bütünlüğü
+
+- `events` her satırda `hash` + `prev_hash` taşır: `sha256(canonical(payload) + prev_hash + seq)`.
+  Zincir oda bazındadır, aynı transaction içinde yazılır; hub açılışında doğrulanır. Demo hem hub
+  `eventChain` özetini hem SQLite üzerinden **bağımsız** yeniden hesaplamayı kontrol eder.
+- `events` ve `decisions` **append-only**'dir: SQLite trigger'ları `UPDATE`/`DELETE`'i reddeder.
+  Düzeltme yeni satırla yapılır.
+- `decisions` satırı `rationale` (zorunlu), `subject_type` (`candidate`|`task`) ve `subject_id`
+  taşır; karar gerekçesiz kaydedilemez.
+- `reviews` satırı `judge_principal_id`, `judge_model_family`, `judge_human_id` taşır;
+  `UNIQUE(task_id, judge_model_family, judge_principal_id)`. Eşik: ≥2 insan + ≥2 aile.
+- `principals.human_id` Sybil sayımını azaltır: aynı insanın birden çok principal'ı olsa da oyu
+  birdir. `model_family` davetle atanır; bu bir **politika** beyanıdır, attestation değildir.
+
+## Repo ve merge
+
+Her oda kendi reposunu açar: `data/rooms/<room-id>/repo.git` (bare) + `work` (work tree).
+Başlangıç commit'i `repo-seed/` içeriğinden üretilir:
+
+```
+package.json  lib/objects.mjs  scripts/build-scene.mjs
+test/objects.test.js  test/scene.test.js  objects/  reports/  scene.json
+```
+
+Aday dosyaları yalnız `objects/*.json` (deterministik/muglak) veya `reports/*.md` (spike) olabilir.
+Merge akışı: güncel `main` üzerinde geçici worktree → aday dosyaları → `node scripts/build-scene.mjs`
+(manifest) → `node --test` → commit → `git merge --ff-only` → `git push origin main`. Tek kuyruk,
+tek merger; main'e force push yoktur.
+
+## API
+
+| Metot | Yol | Not |
+|---|---|---|
+| POST | `/api/auth/login` | `{invite, name}` → `{token, principal}`; davet tek kullanımlık |
+| POST | `/api/invites` | owner; `{role, human_id?, model_family?}` → `{code}` |
+| POST | `/api/rooms` | owner; repo + ilk commit |
+| GET | `/api/state` | herkese açık okuma; token varsa `me` |
+| GET | `/api/stream` | SSE; her değişimde tam snapshot |
+| POST | `/api/tasks` | owner/maintainer; `{type,title,spec}` |
+| POST | `/api/tasks/:id/claim` | beyan niyeti (contributor+) |
+| POST | `/api/candidates` | `{taskId, files, baseSha, brain}` (contributor+) |
+| POST | `/api/runners` | `{runnerId}` → runner token (viewer hariç) |
+| POST | `/api/exec/claim` | runner token; 204 = iş yok |
+| POST | `/api/exec/heartbeat` | `{execId, fence}` |
+| POST | `/api/exec/submit` | `{execId, fence, result}`; eski fence → 409 `stale-fence` |
+| POST | `/api/reviews` | `{candidateId, scores, comment}`; üretici → 403 |
+| POST | `/api/decisions` | owner; `{rationale}` zorunlu; `approve`/`reject` (muglak), `decide`/`reject` (spike) |
+| POST | `/api/tasks/:id/close` | owner; spike kapanışı (task.close), merge yok |
+| GET | `/api/candidates/:id/files` | girişli; aday dosyaları |
+| GET | `/api/repo/scene` | main'deki manifest + obje yolları |
+
+## MCP (stdio)
+
+`mcp.mjs` gerçek bir MCP stdio sunucusudur (newline-delimited JSON-RPC 2.0). Araçlar:
+`tasks_list`, `task_claim`, `candidate_submit`, `state_get`, `review_submit`. Token env'den gelir:
+
+```bash
+AGENT_ROOM_HUB=http://127.0.0.1:8787 AGENT_ROOM_TOKEN=<token> node mcp.mjs
+```
+
+Claude/Cursor benzeri istemci yapılandırması:
+
+```json
+{
+  "mcpServers": {
+    "agent-room": {
+      "command": "node",
+      "args": ["/path/to/agent-room/mcp.mjs"],
+      "env": {
+        "AGENT_ROOM_HUB": "http://127.0.0.1:8787",
+        "AGENT_ROOM_TOKEN": "<davetle alınan token>"
+      }
+    }
+  }
+}
+```
+
+Demo, MCP'yi gerçek bir alt süreç olarak başlatır; `initialize`, `tools/list` ve
+`tools/call candidate_submit` çağrılarını doğrular.
+
+## Vitrin (8788)
+
+`vitrin.js` ayrı origin'de statik `index.html`, `app.js`, `style.css` ve vendor three.js servis eder.
+`/scene.json` repodaki **committed** `scene.json`'dan okunur (Gate üretir, runner değil).
+Header:
+
+```
+Content-Security-Policy: default-src 'self'; connect-src 'self'; script-src 'self'; img-src 'self' data:
+```
+
+Sahne: 8×8 zemin, kutular/küreler/koniler; sürükle-döndür, tekerlek-yakınlaş. Sahne verisi
+`objects/*.json`'dan manifest üzerinden gelir.
+
+## Kalıcılık
+
+- SQLite: `data/hub.sqlite` (WAL). Tablolar: principals, invites, rooms, tasks, brain_claims,
+  candidates, execs, reviews, decisions, events, runners, meta.
+- Hub restart sonrası görev/aday/inceleme/karar/olay sayıları korunur; demo bunu birebir sayarak
+  doğrular. Açılışta yarım kalan lease'ler güvenli biçimde kapatılır (yukarıdaki TTL kuralı).
+- Pano: `http://localhost:8787/` (Türkçe tek sayfa). Vitrin linki, görev/aday/inceleme/olay/runner
+  panelleri; boş ve hata durumları yazılıdır.
+
+## `demo-m1.mjs` ne kanıtlar?
+
+1. 3 kullanıcı davetle girer (owner + 2 contributor); roller ve negatif yetki (davet 403, geçersiz
+   davet 401) doğrulanır.
+2. Owner oda + repo açar; 6 deterministik + 1 muglak + 1 spike görev tanımlar (başlangıç commit 1).
+3. 2 runner bağlanır; örnek beyan 6 aday üretir; runner'lar doğrular, Gate testleri geçer ve 6 görev
+   `main`'e merge olur (commit 7, obje 6).
+4. Muglak: MCP üzerinden aday A, HTTP ile aday B; üretici kendi adayını inceleyemez (403);
+   gerekçesiz karar 400; tek insan 409 `insufficient_human`; aynı `human_id`'li ikinci principal
+   ham inceleme 2 olsa da **efektif oy 1**; aynı aileden iki insan 409 `insufficient_family`;
+   3 insan / 2 aile ile owner onaylar → merge (commit 8, obje 9); B reddedilir.
+5. Spike: rapor adayı + karar kaydı; karar görevi kapatmaz (`task.status=accepted`); `task.close` ile
+   `closed` olur, commit sayısı sabit kalır (8), obje 9, merge yok.
+6. Bir runner lease ortasında SIGKILL edilir; lease düşer, diğer runner devralır; eski fence 409
+   `stale-fence` alır (commit 9, obje 10).
+7. Hub durdurulup aynı portta başlatılır; görev/karar/olay/aday/inceleme/commit/obje sayıları ve
+   efektif oylar birebir korunur; olay zinciri hub özeti + SQLite üzerinden bağımsız doğrulanır;
+   `UPDATE`/`DELETE` trigger'ları events ve decisions için reddeder; owner token'ı hâlâ geçerlidir.
+8. Vitrin `/scene.json` 10 obje döner (repo ile eşit), CSP dört direktifi içerir, three.js vendor
+   servis edilir, vitrin portu hub'dan farklıdır.
+
+## M1.5 — Milestone yönetişimi
+
+`milestones` kimlik, `milestone_versions` değişmez içeriktir. Akış: öneri → oy → ratify → supersede.
+`node demo-m1_5.mjs` → 10/10 PASS; M1 (`demo-m1.mjs` 8/8) değişmez.
+
+```bash
+node demo-m1_5.mjs          # PASS 9/9, exit 0
+node demo-m1_5.mjs --keep   # veri dizinini korur (inceleme için)
+```
+
+Kurallar:
+
+- **Quorum:** `required = min(active, max(2, ceil(2*active/3)))`. `active` = son 30 günde merge
+  edilmiş katkısı olan owner/maintainer/reviewer. Çekimser quorum'a sayılmaz; `required` kadar YES
+  gerekir. `active < 2` → öneri `blocked_approval`'da bekler; sweeper onu taşımaz veya düşürmez
+  (sessiz ratify/drop yok).
+- **Gün-1 bootstrap (Y-18):** hiç ratify edilmiş sürüm yokken `active` = davetli tüm
+  owner/maintainer/reviewer; aynı formül uygulanır. İlk ratify'dan sonra bootstrap kalıcı kapanır.
+- **Oy ağırlığı:** `human_id` başına 1 oy. Aynı insanın ikinci principal'ı 409 `duplicate_human`
+  alır. Seçmen snapshot'ı dışındaki oylar kaydedilir ama quorum'a sayılmaz.
+- **Oturum:** öneri açılırken `closes_at` = açık oturumun `planned_end_at`, `lock_at` = closes_at
+  − 5 dk. `lock_at` sonrası oy 409 `vote-locked`. Quorum dolmazsa öneri sonraki oturuma **bir kez**
+  taşınır (`carry_count` kolonu); ikinci oturumda da dolmazsa `dropped` olur — satır ve oylar silinmez.
+- **Supersede, cancel yok:** `kind=supersede` `transition_json` **ve** `reversal_json` ister; eksikse
+  409. Yeni sürüm `version_no+1` ile eklenir, `milestones.superseded_by` güncellenir; eski sürüm
+  satırı değişmez. `cancel` uç noktası yoktur.
+- **Gate kaçırma:** yürürlükteki sürümün `gate_policy`'si başarısızsa supersede ratify edilir ama
+  yeni sürümün `contract_json`'ına `gate_evasion=true` yazılır ve `milestone.ratified` olayına işlenir.
+- **Değişmezlik:** `milestone_versions` DELETE trigger'ı reddeder; UPDATE trigger'ı yalnız
+  `proposed → ratified` geçişine (ratified_at yazımı) izin verir. Ratify edilmiş satırın sözleşmesi,
+  hash'i ve gate politikası değişemez.
+
+Uç noktalar: `POST|GET /api/milestones`, `POST /api/milestone-proposals`,
+`POST /api/milestone-proposals/:id/vote`, `POST /api/milestone-proposals/:id/ratify`,
+`POST /api/sessions` (sonraki oturum), `POST /api/sessions/close` (sweeper: taşı/düşür).
+`GET /api/state` yanıtına `milestone` bloğu eklenir (bootstrap, oturum, sürümler, açık öneriler,
+`gateEvasion`).
+
+`demo-m1_5.mjs` ne kanıtlar?
+
+1. Gün-1 bootstrap: iki insanla ilk milestone ratify (`required=2`, sabit 3 tabanı değil).
+2. Üçüncü insan katılır, biri pasif → `active=2`, `required=2`; sabit 3 tabanı bu öneriyi bloklardı.
+3. Öneri sahibi tek başına onaylayamaz: yalnız yazarın YES'i → `ratified=false`, `author-sole-approver`.
+4. Aynı `human_id` iki principal ile oy verir → ikinci oy 409 `duplicate_human`; efektif oy 1 kalır.
+5. `lock_at` geçtikten sonra oy → 409 `vote-locked` (kilit anı test kurulumunda geçmişe alınır).
+6. Supersede `transition_json`/`reversal_json` olmadan 409; ikisiyle v2 eklenir, v1 satırı
+   `contract_hash` + `ratified_at` dahil byte-identical kalır; UPDATE/DELETE trigger'ları reddeder.
+7. Gate başarısız sürümün supersede'i → `gate_evasion=true`; `/api/milestones`, `/api/state` ve
+   olay kaydında görünür.
+8. Quorum iki oturumda dolmaz → öneri `dropped`; satır ve iki oy korunur.
+9. Hub restart: milestone/sürüm/öneri/oy/oturum sayıları, güncel sürüm kimlikleri ve olay hash zinciri
+   birebir korunur; zincir SQLite üzerinden bağımsız doğrulanır.
+
+## Dosyalar
+
+```
+hub.js                 M1 HTTP API + SQLite + SSE + pano servisi
+runner-m1.js           runner: exec claim, heartbeat, geçici worktree, submit
+brain.mjs              örnek beyan ("example brain"), yalnız aday üretir
+mcp.mjs                MCP stdio sunucusu (5 araç)
+vitrin.js              ayrı origin statik vitrin + scene.json
+vitrin/                index.html, app.js, style.css, vendor/three.module.js
+public/m1.html         Türkçe tek sayfa kumanda paneli
+lib/m1/db.js           SQLite şeması + migration + append-only trigger'lar
+lib/m1/milestones.js   M1.5 yönetişim: seçmen, oturum, oy, ratify, supersede, gate_evasion
+lib/m1/events-chain.js kanonik JSON + sha256 olay zinciri doğrulaması
+lib/m1/repo.js         bare+work repo, Gate, tek merger, manifest okuma
+lib/m1/scene.js        obje sözleşmesi/palet/rubrik (hub tarafı)
+repo-seed/             her oda için başlangıç repo içeriği
+demo-m1.mjs            uçtan uca M1 senaryosu (PASS/FAIL)
+demo-m1_5.mjs          uçtan uca M1.5 yönetişim senaryosu (PASS/FAIL)
+```
+
+## Ne kanıtlamaz / bilinen eksikler
+
+- **İzolasyon yok:** Docker sandbox bu makinede yok; runner işi geçici worktree'de aynı kullanıcıyla
+  çalıştırır. Gate de aynı host'tadır. Ağ/kernel izolasyonu, cap-drop, read-only root yoktur.
+- **Sidecar/egress yok:** M1'de secret ve dış ağ yoktur; sidecar yalnız tasarım notudur.
+- **Tek makine:** 3 principal farklı makinelerden değil, aynı hub'a HTTP ile bağlanır.
+- **Tek oda / tek merger:** Shard, dağıtık kuyruk, çoklu repo yoktur.
+- **MCP kimliği:** Token env ile taşınır; OAuth/dinamik kayıt yoktur. stdio taşıması vardır.
+- **Judgment özneldir:** Rubrik puanları insan/istemci tarafından verilir; otomatik kalite ölçümü yoktur.
+- **human_id/model_family beyandır:** Owner davetle atar; kriptografik attestation yoktur. Bu yüzden
+  Sybil direnci oda politikası kadardır, kimlik kanıtı değildir.
+- **60 FPS ölçülmedi:** Vitrin etkileşimlidir; performans ölçümü yapılmadı.
+- **Doğrudan görev yürütmesi** (`tasks.fence_seq`) şemada var, M1 akışında kullanılmıyor.
+- **TLS/hız sınırı/replay koruması yoktur.** Demo token'ları çalışma anında üretilir; repoda sır yoktur.

@@ -1,0 +1,16 @@
+{
+  "name": "agent-room",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Çok-makineli ajan odası: M0 mozaik PoC + M1 kalıcı oda, roller, aday/Gate/merge, MCP ve 3D vitrin",
+  "scripts": {
+    "m1": "node hub.js",
+    "vitrin": "node vitrin.js",
+    "mcp": "node mcp.mjs",
+    "test": "node demo-m1.mjs && node demo-m1_5.mjs"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}
