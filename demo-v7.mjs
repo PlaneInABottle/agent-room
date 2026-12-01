@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const TOTAL = 9;
+const TOTAL = 10;
 let passed = 0;
 const children = [];
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-room-v7-'));
@@ -423,6 +423,108 @@ async function main() {
     return 'kazanan bırakıldı, fence ' + claim.fence + '→' + retry.fence + ', merge ' +
       merged.sha.slice(0, 10) + ', builds ' + rows.join('/') +
       ' (' + ((Date.now() - startedAt) / 1000).toFixed(1) + ' sn)';
+  });
+
+  await step(10, 'Async Gate: hub yanıt verir, Gate sıralanır, sandbox modu kanıtlanır', async () => {
+    // (a) 4 sn süren Gate boyunca hub yanıt vermeli; submit yanıtı Gate bitince gelir.
+    const longTask = expect(await api('POST', '/api/tasks', {
+      type: 'deterministic', title: 'uzun gate', spec: { note: 'a' },
+      testCmd: 'node -e setTimeout(process.exit,4000,0)', writes: ['src/'],
+    }, tokens.owner), 201, 'gorev').task;
+    expect(await candidate(longTask.id, { 'src/async.txt': 'a' }), 201, 'aday');
+    const execA = expect(await api('POST', '/api/exec/claim', {}, tokens.runner), 200, 'claim').exec;
+    const pendingGate = api('POST', '/api/exec/submit', {
+      execId: execA.id, fence: execA.fence, result: { passed: true },
+    }, tokens.runner).catch(() => null);
+    await sleep(900);
+    const t0 = Date.now();
+    const live = await api('GET', '/api/state', undefined, tokens.owner);
+    const rtt = Date.now() - t0;
+    if (live.status !== 200) throw new Error('Gate sırasında state ' + live.status);
+    if (rtt >= 1000) throw new Error('Gate sırasında state yavaş: ' + rtt + ' ms');
+    const controller = new AbortController();
+    const sseRes = await fetch(base + '/api/stream', {
+      headers: { authorization: 'Bearer ' + tokens.owner }, signal: controller.signal,
+    });
+    const reader = sseRes.body.getReader();
+    const first = await reader.read();
+    const chunk = new TextDecoder().decode(first.value || new Uint8Array());
+    try { await reader.cancel(); } catch {}
+    controller.abort();
+    if (!/event: state/.test(chunk)) throw new Error('SSE akışı yok: ' + chunk.slice(0, 120));
+    const longResult = await pendingGate;
+    if (!longResult || !longResult.body || longResult.body.merged !== true) throw new Error('uzun Gate merge olmadı: ' + JSON.stringify(longResult));
+
+    // (b) İki ayrı görev aynı anda submit edilince Gate'ler serileşir: ikisi de
+    // 1 sn test koşar; iç içe geçselerdi toplam ~1 sn, sıralıysa >= 2 sn sürer.
+    async function pair(title, file) {
+      const t = expect(await api('POST', '/api/tasks', {
+        type: 'deterministic', title, spec: { note: 'q' },
+        testCmd: 'node -e setTimeout(process.exit,1000,0)', writes: ['src/'],
+      }, tokens.owner), 201, 'gorev').task;
+      expect(await candidate(t.id, { [file]: 'x' }), 201, 'aday');
+      const e = expect(await api('POST', '/api/exec/claim', {}, tokens.runner), 200, 'claim').exec;
+      return e;
+    }
+    const e1 = await pair('seri gate 1', 'src/seri1.txt');
+    const e2 = await pair('seri gate 2', 'src/seri2.txt');
+    const started = Date.now();
+    const [s1, s2] = await Promise.all([
+      api('POST', '/api/exec/submit', { execId: e1.id, fence: e1.fence, result: { passed: true } }, tokens.runner),
+      api('POST', '/api/exec/submit', { execId: e2.id, fence: e2.fence, result: { passed: true } }, tokens.runner),
+    ]);
+    const elapsed = Date.now() - started;
+    if (!s1.body || s1.body.merged !== true || !s2.body || s2.body.merged !== true) {
+      throw new Error('seri Gate merge yok: ' + JSON.stringify([s1.body, s2.body]));
+    }
+    if (elapsed < 1900) throw new Error('Gate iç içe geçti (mutex yok): ' + elapsed + ' ms');
+
+    // (c) Docker kanıtı: log satırı + salt-okunur kök (EROFS) probe'u.
+    if (!/sandbox=docker/.test(hub.log)) throw new Error('sandbox=docker log satırı yok: ' + hub.log.slice(-400));
+    const probeTask = expect(await api('POST', '/api/tasks', {
+      type: 'deterministic', title: 'salt okunur kok', spec: { note: 'p' },
+      testCmd: 'node -e require("fs").writeFileSync("/probe.txt","x")', writes: ['src/'],
+    }, tokens.owner), 201, 'gorev').task;
+    expect(await candidate(probeTask.id, { 'src/probe.txt': 'x' }), 201, 'aday');
+    const probe = await runGate(true);
+    if (!probe || probe.merged === true) throw new Error('salt-okunur kök yazılabildi: ' + JSON.stringify(probe));
+    if (probe.reason !== 'tests-failed') throw new Error('probe reason: ' + probe.reason);
+    const probeOut = String((probe.gate && probe.gate.output) || '');
+    if (!/EROFS|read-only/i.test(probeOut)) throw new Error('read-only kanıtı yok: ' + probeOut.slice(-300));
+
+    // (d) GATE_SANDBOX=none ikinci hub: yerel modda da merge olur, log doğru modu yazar.
+    const noneDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-room-v7-none-'));
+    const noneHub = spawnHub({ GATE_SANDBOX: 'none', DATA_DIR: noneDir });
+    const savedBase = base;
+    try {
+      const noneInv = await waitFor(noneHub, /BOOTSTRAP_INVITE (\S+)/);
+      const noneReady = await waitFor(noneHub, /HUB_READY (\d+)/);
+      base = 'http://127.0.0.1:' + noneReady[1];
+      const noneOwner = expect(await api('POST', '/api/auth/login', { invite: noneInv[1], name: 'NoneDeniz' }), 200, 'none login').token;
+      const noneRoom = expect(await api('POST', '/api/rooms', { name: 'none oda' }, noneOwner), 201, 'none oda');
+      const noneState = expect(await api('GET', '/api/state', undefined, noneOwner), 200, 'none state');
+      const nr = expect(await api('POST', '/api/runners', { runnerId: 'none-r1' }, noneOwner), 201, 'none runner');
+      const noneTask = expect(await api('POST', '/api/tasks', {
+        type: 'deterministic', title: 'none gate', spec: { note: 'n' },
+        testCmd: 'node --test', writes: ['src/'],
+      }, noneOwner), 201, 'none gorev').task;
+      expect(await api('POST', '/api/candidates', {
+        taskId: noneTask.id, baseSha: noneState.room.repo.mainSha, files: { 'src/none.txt': 'n' },
+      }, noneOwner), 201, 'none aday');
+      const nc = expect(await api('POST', '/api/exec/claim', {}, nr.token), 200, 'none claim').exec;
+      const nm = expect(await api('POST', '/api/exec/submit', {
+        execId: nc.id, fence: nc.fence, result: { passed: true },
+      }, nr.token), 200, 'none submit');
+      if (nm.merged !== true) throw new Error('sandbox=none merge olmadı: ' + JSON.stringify(nm));
+      if (!/sandbox=none/.test(noneHub.log)) throw new Error('sandbox=none log satırı yok: ' + noneHub.log.slice(-400));
+    } finally {
+      base = savedBase;
+      try { noneHub.kill('SIGTERM'); } catch {}
+      await sleep(200);
+      try { fs.rmSync(noneDir, { recursive: true, force: true }); } catch {}
+    }
+
+    return 'state RTT ' + rtt + ' ms + SSE canlı, seri Gate ' + elapsed + ' ms, sandbox=docker + EROFS probe, sandbox=none merge';
   });
 
   console.log('');

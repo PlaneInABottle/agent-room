@@ -611,9 +611,10 @@ function recoverLeasesOnStartup() {
   }
 }
 
-// mergeVerified senkron olduğundan restart sonrası status='open' + kazanan dolu
-// olmak yalnız claimWinner ile finishBuild arasındaki çökme penceresidir. Kazanan
-// hâlâ submitted ise serbest bırakılır; aksi halde görev sonsuza dek 409 verirdi.
+// mergeVerified async olduğundan claimWinner ile finishBuild arasındaki çökme
+// penceresi Gate süresini kapsar: restart sonrası status='open' + kazanan dolu
+// olmak bu penceredir. Kazanan hâlâ submitted ise serbest bırakılır; aksi halde
+// görev sonsuza dek 409 verirdi.
 function recoverWedgedWinners() {
   const wedged = sql(
     "SELECT t.id AS task_id FROM tasks t JOIN candidates c ON c.id = t.winner_candidate_id " +
@@ -762,7 +763,7 @@ function finishBuild(build, gate) {
     );
 }
 
-function mergeVerified(task, candidate, actorId) {
+async function mergeVerified(task, candidate, actorId) {
   const epoch = claimWinner(task.id, candidate.id);
   if (epoch === null) {
     rejectCandidate(candidate, 'already_decided');
@@ -771,7 +772,7 @@ function mergeVerified(task, candidate, actorId) {
   const room = getRoom();
   if (!room) return { ok: false, status: 409, reason: 'no-room' };
   const build = startBuild(task, candidate);
-  const gate = gateAndMerge(repoOf(room), {
+  const gate = await gateAndMerge(repoOf(room), {
     candidateId: candidate.id,
     baseSha: candidate.base_sha,
     files: parseJson(candidate.files_json, {}),
@@ -1476,7 +1477,7 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, { accepted: true, merged: false, candidate: 'rejected' });
         return;
       }
-      const merged = mergeVerified(task, candidate, runner.id);
+      const merged = await mergeVerified(task, candidate, runner.id);
       if (!merged.ok) {
         if (merged.status === 409) {
           sendJson(res, 409, { error: 'aday zaten karara bağlandı', reason: merged.reason });
@@ -1567,7 +1568,7 @@ const server = http.createServer(async (req, res) => {
           if (check.reason) {
             throw httpError('inceleme eşiği sağlanmadı: ' + check.reason, 409, { reason: check.reason, summary: check.summary });
           }
-          const merged = mergeVerified(task, candidate, owner.id);
+          const merged = await mergeVerified(task, candidate, owner.id);
           if (!merged.ok) {
             if (merged.status === 409) throw httpError('aday zaten karara bağlandı', 409, { reason: merged.reason });
             throw httpError('Gate başarısız: ' + merged.reason, 409, { reason: merged.reason, gate: merged.gate });
