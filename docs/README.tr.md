@@ -466,11 +466,12 @@ docs/audit/            v6.2 mimarisi ve denetim kaydı (tarih, normatif değil)
   (b) push'tan sonra çökme: ağaç main'dedir, retry `path-exists` alır, `building` satırı görünür
   kalır ve owner görevi elle çözer (cancel/reopen veya karar). Kayıtlı build satırı olmadan merge
   yoktur. Tek yazarlı normal akışta gözlenmez.
-- **Sandbox backend'i probe'a bağlıdır:** `GATE_SANDBOX=auto` mikroVM → docker → none sırasını
-  dener; her backend ağ-canary probuyla doğrulanır. Probe'u geçmeyen backend otomatikte atlanır,
-  explicit seçimde Gate fail-closed olur (`sandbox-untrusted`). Bugünkü bulgu: Microsandbox 0.8.4
+- **Sandbox backend'i probe'a bağlıdır:** `GATE_SANDBOX=auto` mikroVM → docker sırasını dener
+  (none'a düşmez); her backend ağ-canary probuyla doğrulanır. Probe'u geçmeyen backend atlanır,
+  hiçbiri geçmezse auto fail-closed olur; explicit seçimde de Gate fail-closed (`sandbox-untrusted`). Bugünkü bulgu: Microsandbox 0.8.4
   bu host'ta ağ deny'ını uygulamıyor (config'de deny kayıtlı, TCP açık) → otomatik docker'da
-  kalınır. Docker yoksa `none` sandbox'sız fallback'tir (bilinen sınır).
+  kalınır. Hiçbir backend probe'u geçmezse auto fail-closed olur; `none` yalnız explicit tercihtir
+  (sandbox'sız).
 - **Yabancı katılımcı hedefi:** doğruluk tek deterministik otoritede; kod izolasyonu probe'lu
   backend'e bağlıdır. Docker (runc) host kernel'ini paylaşır; mikroVM bugün blokajlı; kotalar/DoS ve
   TLS/OAuth yoktur. Kamuya açık dağıtım için gVisor/düzeltilmiş msb + kotalar + TLS gerekir.

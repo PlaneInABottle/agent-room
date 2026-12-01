@@ -175,8 +175,8 @@ bu yüzden rebase onayı düşürmez.
 söyleyemez" değil, "yalan söyleyen bir build makinesi tespit edilip değiştirilebilir" demektir.
 Hedef kitle yabancı katılımcıları kapsar; doğruluk tarafında tek deterministik otorite yeterlidir
 (test görevden gelir, aday zayıflatamaz). Yabancı kodun izolasyonu ayrı ve **kanıtlanması zorunlu**
-bir katmandır: her backend `probeSandbox` canary'sinden geçer; geçmeyen backend otomatik seçimde
-atlanır, explicit seçimde fail-closed olur. Bugünkü ölçüm: Docker `--network none` geçer;
+bir katmandır: her backend `probeSandbox` canary'sinden geçer; geçmeyen backend atlanır, hiçbiri
+geçmezse auto fail-closed olur, explicit seçimde de Gate fail-closed kalır. Bugünkü ölçüm: Docker `--network none` geçer;
 Microsandbox 0.8.4 mikroVM'i ağ deny'ı kayıtlı ama uygulamıyor → `untrusted` → otomatik docker.
 Kotalar/DoS ve TLS yokluğu ayrı bilinen sınırlardır.
 
@@ -232,8 +232,8 @@ Kotalar/DoS ve TLS yokluğu ayrı bilinen sınırlardır.
 | Yalnız `writes[]` yazılabilir | Yapısal (I14) |
 | Build otoritesi tek makine | **Bilinen sınır.** Doğruluk tek deterministik otoriteye dayanır; kod izolasyonu backend probe'una bağlıdır. Docker (runc) host kernel'ini paylaşır; mikroVM backend probe'lu, bugün msb 0.8.4 ağ deny'ını uygulamadığı için otomatikte docker'da kalınır. gVisor/düzeltilmiş msb sonraki tier |
 | Yabancı katılımcı (kamuya açık oda) | **Bilinen sınır.** Doğruluk tek otoritede; kod izolasyonu probe'lu backend'e bağlıdır. Kotalar/DoS ve TLS/OAuth yoktur; kamuya açık dağıtım için gVisor/düzeltilmiş msb + kotalar + TLS gerekir |
-| Gate testi async koşar | `test_cmd` seçilen backend sandbox'ında koşar (docker: `--network none --cap-drop ALL --read-only`; mikroVM: `msb --no-net`), değilse yerel `spawn`. Hub test sırasında yanıt verir; Gate'ler in-process mutex ile sıralanır (tek merger, I3). İlk Gate'te backend probe'u senkron çalışır (bir kez) |
-| Sandbox backend seçimi | `GATE_SANDBOX=auto` sırayla mikroVM → docker → none dener; her backend `probeSandbox` canary'siyle doğrulanır (ağ kapalıyken dışarı çıkamama). Geçmeyen backend otomatikte atlanır; explicit seçimde Gate fail-closed (`sandbox-untrusted`), aday kodu koşmaz. Probe bir kez süreç içinde önbelleklenir. Bugünkü bulgu: msb 0.8.4 deny kayıtlı ama uygulanmıyor → mikroVM `untrusted`, otomatik docker. `none` sandbox'sız fallback'tir (bilinen sınır) |
+| Gate testi async koşar | `test_cmd` seçilen backend sandbox'ında koşar (docker: `--network none --cap-drop ALL --read-only`; mikroVM: `msb --no-net`), değilse yerel `spawn`. Hub test sırasında yanıt verir; Gate'ler in-process mutex ile sıralanır (tek merger, I3). Probe asenkron çalışır (bir kez, uçuş promise'i) |
+| Sandbox backend seçimi | `GATE_SANDBOX=auto` sırayla mikroVM → docker dener (none'a düşmez); her backend `probeSandbox` canary'siyle doğrulanır (ağ kapalıyken dışarı çıkamama). Geçmeyen backend atlanır; hiçbiri geçmezse auto fail-closed (`sandbox-untrusted`), aday kodu koşmaz. Probe asenkron koşar ve uçuş promise'i süreç içinde önbelleklenir; hub probe boyunca yanıt verir. Bugünkü bulgu: msb 0.8.4 deny kayıtlı ama uygulamıyor → mikroVM `untrusted`, otomatik docker. `none` yalnız explicit operatör tercihidir (sandbox'sız) |
 | Runner kimliği | Aynı `runnerId`'yi başka principal devralamaz; yeniden kayıt (token rotasyonu) yalnız owner'a açıktır (I18) |
 | Gate/push ile build sonucu arası crash | (a) Push'tan önce çökme: açılışta `recoverWedgedWinners` kazananı bırakır, retry normal merge eder. (b) Push'tan sonra çökme: ağaç main'dedir, retry `path-exists` alır, `building` satırı görünür kalır ve owner görevi elle çözer (cancel/reopen veya karar). Kayıtlı `builds` satırı olmadan merge yoktur |
 | Gate commit kapsamı | Commit'e yalnız aday yolları + üretilen `scene.json` girer; kabul testinin worktree çıktısı main'e sızmaz |
@@ -281,7 +281,7 @@ Her satır bir koda ve bir teste karşılık gelir. Testi olmayan satır burada 
 | M1.5 yönetişim | ✅ 10/10 — sürüm, oturum, oy, ratify, supersede, bootstrap |
 | v7 ürün mekanikleri | ✅ 11/11 — cancel, deadline, revert, progress, generic repo, builds, runner dayanıklılığı, çökme kurtarma, async sandbox Gate, prob'lu backend seçimi |
 | Docker sandbox Gate | ✅ canary probe + EROFS izolasyon kanıtı; hub uzun Gate'te 9 ms yanıt veriyor; Gate'ler sıralı |
-| Sandbox backend seçimi | ✅ mikroVM → docker → none; explicit yanlış backend fail-closed (`sandbox-untrusted`); mikroVM bugün `untrusted` (msb ağ deny uygulamıyor) |
+| Sandbox backend seçimi | ✅ mikroVM → docker; hiçbiri geçmezse fail-closed; explicit yanlış backend `sandbox-untrusted`; mikroVM bugün `untrusted` (msb ağ deny uygulamıyor) |
 | Motion (ortak animasyon) | ✅ 3 principal'in orbit/spin/bob adayları main'e merge; vitrin /scene.json'dan doğrulandı |
 | Uzak MCP | ✅ 10/10 — `POST /mcp`, 5 araç, 8 KB sınır, 401/-32700 negatifleri |
 | Git HTTP | ✅ 8/8 — kimlikli klon/fetch, 401, push 403, traversal reddi, merge sonrası fetch |
@@ -289,10 +289,10 @@ Her satır bir koda ve bir teste karşılık gelir. Testi olmayan satır burada 
 | Runner ön kontrolü | ❌ aynı kullanıcı/host (Gate sandbox'lı; pre-check değil) |
 | Çoklu oda / shard | ❌ |
 
-**Bilinen uygulama sınırı:** Gate async ve sandbox'lıdır (f49b610), ancak `auto` probu geçen
-backend yoksa `none`'a (sandbox'sız yerel süreç) iner ve `builds` satırı hangi backend'in
-koştuğunu kaydetmez; mod yalnız hub logundadır. Kamuya açık odada explicit backend + ayrı izleme
-gerekir. P1: `builds` satırına `sandbox` alanı ve auto'da fail-closed politikası.
+**Bilinen uygulama sınırı:** Gate async ve sandbox'lıdır (f49b610); `auto` artık probu geçen
+backend yoksa fail-closed olur ve aday kodu koşmaz (`none` yalnız explicit operatör tercihidir).
+`builds` satırı hangi backend'in koştuğunu kaydetmez; mod yalnız hub logundadır. P1: `builds`
+satırına `sandbox` alanı.
 
 ## 14. Bilerek ertelenenler (ve neden)
 

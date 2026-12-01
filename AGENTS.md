@@ -10,8 +10,9 @@ salt-okunur Git HTTP (`/repo.git`), milestone yönetişimi, 3D vitrin. Kanonik m
 - `git` (`git http-backend` dağıtımda hazır olmalı) ve `tar`.
 - Docker (Daemon + `node:22-alpine`) veya Microsandbox (`msb`): Gate kabul testini sandbox'ta koşar.
   `GATE_SANDBOX=auto|microvm|docker|none`: her backend aday kodu koşmadan önce canary probe'undan
-  geçer; geçmeyen explicit backend fail-closed (`sandbox-untrusted`), auto sırayla mikroVM → docker
-  → none. Docker yoksa `none` yerel süreç fallback'idir (sandbox'sız).
+  geçer; geçmeyen backend fail-closed (`sandbox-untrusted`), auto sırayla mikroVM → docker dener,
+  hiçbiri geçmezse fail-closed olur (none'a düşmez). `GATE_SANDBOX=none` yalnız explicit, sandbox'sız
+  operatör tercihidir.
 - Demolar gerçek hub süreci başlatır ve `/tmp` altında geçici `DATA_DIR` kullanır;
   sır içermez, repoda token yoktur.
 

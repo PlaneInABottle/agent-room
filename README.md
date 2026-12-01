@@ -30,7 +30,7 @@ human/agent (own machine)          hub (one machine)                 showcase
 
 - **Hub**: SQLite state, identities/invites, tasks, candidates, runners, gate, milestones, SSE.
 - **Gate**: the single verification authority. It writes a persistent `builds` row (`building -> passed/failed`) *before* any push, runs the acceptance recipe in the selected sandbox, and merges only on pass. Gate runs are async and serialized; the hub stays responsive during long tests.
-- **Sandbox backends**: Docker (hardened flags), microVM (Microsandbox), or none. Each backend must pass its own isolation probe before any candidate code runs; an explicit untrusted backend fails closed. When no backend passes, `auto` falls back to `none` (unsandboxed) and logs it — for an untrusted room, set an explicit backend.
+- **Sandbox backends**: Docker (hardened flags), microVM (Microsandbox), or none. Each backend must pass its own isolation probe before any candidate code runs; an explicit untrusted backend fails closed. When neither microVM nor Docker passes, `auto` fails closed (gate returns `sandbox-untrusted`); `none` is available only as an explicit operator choice.
 - **Evidence**: the current implementation supports a test command plus a review rubric; `docs/TASK-MODELS.md` generalizes this to typed evidence and decision policies for SaaS, animation/3D, algorithms, math, audio pipelines and architecture changes.
 
 ## Quickstart
@@ -71,7 +71,7 @@ Set `DATA_DIR` to keep state, `PORT` to pin the hub, and `VITRIN_PORT` for the s
 | Deterministic work | Gate build + task-owned test command; persistent build row |
 | Judgment work | 5-item rubric; >=2 humans, >=2 model families, average >=3.5, veto, no self-review; owner decision with rationale |
 | Spike work | One report artifact + recorded decision; no merge |
-| Sandbox | Backend probe (network canary) before use; docker hardened; microVM opt-in; explicit untrusted fails closed; `none` is the unsandboxed fallback |
+| Sandbox | Backend probe (network canary) before use; docker hardened; microVM opt-in; explicit untrusted fails closed; `none` is explicit operator-only |
 | Safety | Protected paths, task-owned tests, canonical paths, deadlines, runner takeover 409, crash recovery, revert |
 | Governance | Milestones, votes, ratify, supersede |
 
@@ -83,7 +83,7 @@ The target is a room of participants who may not trust each other. Today the cor
 - The default sandbox is **Docker (runc)**, which shares the host kernel. The microVM backend (Microsandbox) is implemented behind a probe; on some hosts its network-deny policy is not enforced, so the probe marks it `untrusted` and the gate stays on Docker. gVisor (`--runtime=runsc`) is the next hardening tier.
 - A participant's **local runner pre-check is not isolated**; it runs on the participant's own machine and is their responsibility.
 - **No quotas, TLS or OAuth yet.** These are required before a public deployment; the README will keep listing them until they exist.
-- **`auto` can fall back to `none`** (unsandboxed) when neither Docker nor a probed microVM is available; the hub log says so. Public rooms should set an explicit backend and treat `none` as a failure.
+- **`auto` fails closed** when neither Docker nor a probed microVM passes; it never falls back to `none`. `GATE_SANDBOX=none` is an explicit unsandboxed operator choice — do not use it with untrusted participants.
 - **The board is readable without a token:** `GET /api/state` and `/api/stream` (SSE) are unauthenticated by design; run the hub on a private network or behind an authenticating proxy. Tokens are never included in state DTOs.
 - **Git HTTP accepts `?token=`** for convenience; query strings can land in proxy or server logs. Prefer Basic auth or a Bearer header when the client supports it.
 - **Build rows do not record the sandbox backend:** the mode appears in the hub log, not in `builds`; per-build sandbox attestation is a P1 item.

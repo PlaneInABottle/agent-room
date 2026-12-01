@@ -128,7 +128,7 @@ Each scenario states: shape, contracts, evidence recipe, decision, evolution.
 Implemented today:
 - Task types: `deterministic` (auto gate), `judgment` (rubric + owner decision), `spike` (report + decision, no merge).
 - One verification authority: the Gate; persistent `builds` rows written before push; test command from the task; protected paths; async gate with a single-merger mutex.
-- Probe-gated sandbox selection (docker / microVM / none); explicit untrusted backend fails closed. When the microVM probe fails (e.g. msb 0.8.4 does not enforce its network deny on some hosts), `auto` falls back to docker; `none` is the unsandboxed last resort.
+- Probe-gated sandbox selection (docker / microVM / none); explicit untrusted backend fails closed. When the microVM probe fails (e.g. msb 0.8.4 does not enforce its network deny on some hosts), `auto` falls back to docker; if neither passes, `auto` fails closed. `none` is available only as an explicit operator choice (unsandboxed).
 - Reviews with a 5-item rubric; thresholds: >=2 humans, >=2 model families, average >=3.5, veto, no self-review.
 - Milestones with votes/ratify/supersede; revert endpoint; crash recovery.
 
