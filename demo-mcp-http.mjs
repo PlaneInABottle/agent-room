@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const keep = process.argv.includes('--keep');
+const TOTAL = 10;
 const dataRoot = '/tmp/opencode';
 fs.mkdirSync(dataRoot, { recursive: true });
 const dataDir = fs.mkdtempSync(path.join(dataRoot, 'agent-room-mcp-'));
@@ -192,7 +193,12 @@ async function main() {
 
 main()
   .then(() => {
-    console.log('PASS ' + passed + '/' + passed + ' — uzak MCP hazır');
+    if (passed !== TOTAL) {
+      console.error('FAIL — beklenen ' + TOTAL + ' adım, geçen ' + passed);
+      cleanup();
+      process.exit(1);
+    }
+    console.log('PASS ' + passed + '/' + TOTAL + ' — uzak MCP hazır');
     cleanup();
     process.exit(0);
   })

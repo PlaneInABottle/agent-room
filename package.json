@@ -3,12 +3,15 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Çok-makineli ajan odası: M0 mozaik PoC + M1 kalıcı oda, roller, aday/Gate/merge, MCP ve 3D vitrin",
+  "description": "Çok-makineli ajan odası: kalıcı oda, roller, aday/Gate/merge, milestone yönetişimi, MCP (stdio + uzak HTTP), salt-okunur Git HTTP ve 3D vitrin",
   "scripts": {
     "m1": "node hub.js",
     "vitrin": "node vitrin.js",
     "mcp": "node mcp.mjs",
-    "test": "node demo-m1.mjs && node demo-m1_5.mjs"
+    "test": "node demo-m1.mjs && node demo-m1_5.mjs && node demo-v7.mjs && node demo-mcp-http.mjs && node demo-git-http.mjs",
+    "test:v7": "node demo-v7.mjs",
+    "test:mcp": "node demo-mcp-http.mjs",
+    "test:git": "node demo-git-http.mjs"
   },
   "engines": {
     "node": ">=22.5"

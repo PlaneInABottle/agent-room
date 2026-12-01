@@ -35,12 +35,12 @@ ne merge edildi* sorusunu tutar.
 
 | Düzlem | Nerede | Ne yapar | Ne yapmaz |
 |---|---|---|---|
-| **Board** | bir VPS | kimlik, görev, aday, oy, karar, canlı görünüm | **kod çalıştırmaz**, LLM çağırmaz, katılımcı makinesine bağlanmaz |
-| **Repo** | aynı VPS veya forge | git nesneleri, `main` koruması | iş akışı tanımlamaz |
+| **Board** | bir VPS | kimlik, görev, aday, oy, karar, canlı görünüm, Gate build | keyfi/kullanıcı kodu çalıştırmaz, LLM çağırmaz, katılımcı makinesine bağlanmaz |
+| **Repo** | aynı VPS veya forge | git nesneleri, `main` koruması, salt-okunur smart HTTP (`/repo.git/*`) | push kabul etmez; yalnız Gate yazar |
 | **Ajan istemcisi** (MCP) | katılımcı | görev al, aday gönder, durum oku | merge etmez, oy saymaz |
 | **Uzak MCP** | board (`POST /mcp`) | aynı 5 araç, URL + Bearer token | SSE/oturum durumu yok; OAuth yok |
 | **Verifier** | katılımcı veya board sandbox | ağacı derler, test eder, sonucu yazar | adayın test komutunu kullanmaz |
-| **Viewer** | tarayıcı | izle, incele, oy ver | kod üretmez |
+| **Viewer** | tarayıcı | izle | inceleme/oy yazmaz |
 
 Bağlantı yönü: her şey **outbound**. Board hiçbir katılımcıya dial etmez (I1).
 Katılımcı makineleri birbirine hiç bağlanmaz.
@@ -52,19 +52,19 @@ Giriş: davet + isim → oturum. Her principal bir `human_id` taşır. Aynı ins
 
 | Rol | Yapabilir | Yapamaz |
 |---|---|---|
-| owner | politika, üye, görev iptali, son onay | kendi ürettiği işi onaylamak |
-| maintainer | inceleme, dispute, vekâlet | politika |
-| reviewer | inceleme | kendi işini onaylamak |
-| contributor | görev al, aday üret | onay |
-| runner-host | doğrulama koşusu barındır | karar |
+| owner | oda, davet, görev, runner, karar, iptal/revert | kendi ürettiği işi onaylamak |
+| maintainer | görev, runner, inceleme, iptal/revert | owner kararı, politika |
+| reviewer | inceleme, milestone oyu | görev/runner açmak |
+| contributor | beyan, aday, inceleme (kendi adayı hariç), runner | onay |
+| viewer | okuma | tüm yazmalar |
 
-Ajan oyu **0 bağlayıcı**. Ajan öneri verir, sıralama sunar; karar insanındır.
+Ajanlar insan principal'ının token'ıyla çalışır; ayrı bir "ajan oyu" yoktur. Oyu insan kullanır;
+ajan yalnız öneri/sıralama üretir.
 
 ## 5. Veri modeli
 
-    rooms(id, slug, name, owner_id, repo_bare, repo_work,
-          rebuild_policy (single|double))
-    principals(id, name, role, token, human_id, model_family)
+    rooms(id, name, owner_id, repo_bare, repo_work, created_at)
+    principals(id, name, role, token, human_id, model_family, created_at)
     invites(code, role, human_id, model_family, created_by, used_by)
     members(room_id, principal_id, role, human_id)
 
@@ -81,11 +81,12 @@ Ajan oyu **0 bağlayıcı**. Ajan öneri verir, sıralama sunar; karar insanınd
     builds(id, candidate_id, task_id, generation, base_sha, tree_sha, test_cmd,
            exit_code, log_digest, duration_ms, host, state, at)
     reviews(id, candidate_id, judge_principal_id, judge_human_id,
-            judge_model_family, scores_json, comment, average, state, at,
-            UNIQUE(candidate_id, judge_model_family, judge_principal_id))
+            judge_model_family, scores_json, comment, average, state, created_at,
+            UNIQUE(task_id, judge_model_family, judge_principal_id))
     decisions(id, task_id, actor_id, action, subject_type, subject_id,
-              rationale, supersedes, reversal_json, at)
-    events(id, room_id, seq, type, actor, ts, data_json, hash, prev_hash)
+              rationale, supersedes, reversal_json, created_at)
+    events(id INTEGER PK AUTOINCREMENT, room_id, type, actor, ts, data_json, hash, prev_hash)
+      -- hash zinciri satır id'sini seq olarak kullanır
 
     milestones(id, room_id, slug, state, current_version_id, superseded_by)
     milestone_versions(id, milestone_id, version_no, contract_json, contract_hash,
@@ -109,34 +110,39 @@ Neden silindi: hiçbiri v1'in tehdit modelinde bir kullanıcıya hizmet etmiyord
 
 ## 6. Görev yaşam döngüsü
 
-    Task:      proposed → ready → running → review → merging → closed
-               ready/running → cancelled        (owner, her an)
-               closed(merged) → reverted        (yeni revert commit'i)
-               her açık durum → failed          (deadline tick'i zorlar)
-               running → blocked_approval → running   (onay zinciri tıkandı)
-               review → running                 (rework)
-               merging → review                 (uygulanamayan yama)
-               her → failed                     (deadline aşıldı)
+    Task:      open → merged | accepted | cancelled | closed | failed | reverted
+               open → merged        (Gate geçti)
+               open → accepted      (muglak karar; merge ayrı adım)
+               open → closed        (spike kapanışı, merge yok)
+               open → cancelled     (owner/maintainer, gerekçeli)
+               her açık → failed    (görev deadline'ı tick'te zorlanır)
+               merged → reverted    (yeni revert commit'i)
 
-    Candidate: created → verifying → verified → accepted | rejected
-               verifying → queued (lease düştü)
-               any → superseded (yeni aday)
+    Candidate: submitted → merged | rejected | decided
+               submitted → rejected   (Gate hatası, süresi dolan görev, başka aday kazandı)
+               submitted → decided    (spike raporu karara bağlandı)
 
 Somut akış:
 
-1. **Görev açılır.** `test_cmd` (kabul testi) ve `writes[]` (dokunulacak yollar) zorunlu.
-   Kabul testi görev tanımının parçasıdır; aday onu değiştiremez (I5).
-2. **Ajan claim eder.** CAS `ready → claimed`, `fence` artar, lease 30 sn (yenilenebilir),
-   **mutlak deadline** (varsayılan 30 dk). Heartbeat `{phase, step, lastLine}` taşır.
+1. **Görev açılır.** `test_cmd` (varsayılan `node --test`) ve `writes[]` (varsayılan
+   `objects/`, `reports/`) verilebilir. Kabul testi görev tanımının parçasıdır; aday onu
+   değiştiremez (I5). `test/`, `tests/`, `scripts/`, `package.json` ve `.github/` her
+   durumda korumalıdır.
+2. **Ajan beyan eder.** `POST /api/tasks/:id/claim` niyet kaydıdır (`brain_claims`); görev
+   durumunu değiştirmez. Yürütme lease'i runner'dadır: claim `fence` üretir, lease 30 sn
+   (yenilenebilir), exec'in **mutlak deadline**'ı vardır (varsayılan 30 dk). Heartbeat
+   `{phase, step, lastLine}` taşır.
 3. **Ajan üretir.** Repo'yu `base_sha`'da klonlar, yalnız `writes[]` içindeki yolları değiştirir.
    Yerelde testi koşar (hızlı geri bildirim — **otorite değil**).
-4. **Aday gönderilir.** `patch_sha = sha256(yama)`. Yama ağaçtan bağımsızdır.
-5. **Verifier derler.** Yama **güncel main'e** uygulanır, test koşar, sonuç `builds` satırına yazılır.
+4. **Aday gönderilir.** `patch_sha = sha256(kanonik dosya haritası)`. Onay yamaya bağlıdır;
+   Gate güncel main'e uyguladığında yeniden onay istemez.
+5. **Verifier derler.** Dosyalar **güncel main'in** geçici worktree'sine yazılır, görevin
+   `test_cmd`'si koşar, sonuç `builds` satırına yazılır.
 6. **Karar.**
    - `deterministic`: build geçti → **otomatik merge**. İnsan onayı yok.
    - `judgment`: build geçti → G2 incelemesi (2 farklı `human_id`, 2 farklı aile, üretici hariç).
    - `spike`: merge yok; rapor + karar.
-7. **Merge.** Verifier'ın ürettiği commit `--ff-only` ile main'e girer.
+7. **Merge.** Verifier'ın ürettiği commit `--ff-only` ile main'e girer; görev `merged` olur.
 
 **Neden "güncel main'e uygula":** v6 adayın `base_sha`'sını sabitliyordu; main her ilerlediğinde
 diğer adaylar bayatlıyor ve k=2 quorum'u baştan istiyordu. Bu, N eşzamanlı ajanda N-1 adayı
@@ -147,14 +153,13 @@ bu yüzden rebase onayı düşürmez.
 
 **Kural:** Merge edilen ağaç, test edilen ağaçtır. Bunu garanti eden tek mekanizma `builds` satırıdır.
 
-    subject := (candidate.patch_sha, base_sha, tree_sha_of(merge_result), test_cmd_digest)
+    subject := (candidate.patch_sha, base_sha, builds.tree_sha = merge commit, builds.test_cmd)
 
 - `test_cmd` **görevden** gelir, adaydan değil. Aday kendi kabul testini zayıflatamaz (I5).
 - `writes[]` dışına çıkan yama **admission reddi** alır (I14).
 - `builds` satırı başarısızsa aday `rejected`; satır silinmez, yeniden denenebilir.
-- **İkinci rebuild opsiyoneldir:** `rooms.rebuild_policy='double'` ise iki bağımsız host aynı
-  `tree_sha` + `exit_code` üretmelidir. Varsayılan `single`. Bu bir güvenlik iddiası değil,
-  ölçülmüş bir tercihtir (bkz. §14).
+- **İkinci rebuild yoktur.** Tek build otoritesi vardır; çift host karşılaştırması
+  ölçüm ihtiyacı doğarsa eklenir (§14).
 - **Yoktur:** receipt quorum, `receipt_mac`, `job_secret`, örneklem kararı, kanarya,
   runner itibarı, dispute/üçüncü runner, gate anahtarı, imza töreni.
 
@@ -165,9 +170,10 @@ Ekip içi kullanımda doğru denge budur; kamuya açık bir pazar yeri için de�
 ## 8. Merge
 
 - Tek repo, tek `main`, tek yazar (verifier süreci). `--ff-only`. Force-push yok.
-- Yama güncel main'e uygulanır; uygulanamıyorsa aday `review`'a döner (çakışma = yeni tur).
+- Dosyalar güncel main'in worktree'sine yazılır; yol zaten varsa veya write seti dışındaysa aday
+  `rejected` olur (çakışma = yeni aday turu).
 - Merge commit'i **verifier** atar; yazar kimliği odadır, ajan değil.
-- Merge sonrası: görev `closed`, olay yazılır, bağımlı görevler açılır.
+- Merge sonrası: görev `merged`, olay yazılır; yeni adaylar güncel main'e göre üretilir.
 - **Merge train (ertelendi):** eşzamanlı merge sayısı > 20 olduğunda N adayı tek sentetik
   commit'te birleştirip bir kez test etmek gerekir. v1'de yok; darboğaz ölçülürse eklenir.
 
@@ -182,7 +188,7 @@ Ekip içi kullanımda doğru denge budur; kamuya açık bir pazar yeri için de�
 - **Taşıma:** quorum yoksa bir sonraki oturuma taşınır; ikinci oturumda da yoksa `dropped`.
 - **Oturum kapanışında quorum dolduysa ratify edilir** (v6'da düşürülüyordu — hata).
 - Supersede `transition_json` + `reversal_json` ister. `cancel` yok.
-- AI öneri verebilir; oy veremez.
+- Ajan, insan principal'ının token'ıyla çalışır; ayrı oy hakkı yoktur. Karar insanındır.
 
 ## 10. Geri dönüş
 
@@ -192,7 +198,8 @@ Ekip içi kullanımda doğru denge budur; kamuya açık bir pazar yeri için de�
 - **`POST /api/tasks/:id/cancel`** — açık görevi durdurur, canlı exec'leri iptal eder.
 - **`POST /api/exec/:id/cancel`** — koşan işi durdurur; runner'ın sonraki heartbeat'i 409 alır.
 - `decisions` append-only; düzeltme yeni satırla.
-- Her görevde **mutlak deadline** var; sonsuz dönen ajan kaynak tutamaz.
+- Her **exec**'in mutlak deadline'ı vardır; görev deadline'ı verilirse tick onu da `failed` yapar.
+  Sonsuz dönen ajan kaynak tutamaz.
 
 ## 11. Güvenlik sınırları (dürüst)
 
@@ -202,6 +209,7 @@ Ekip içi kullanımda doğru denge budur; kamuya açık bir pazar yeri için de�
 | Ajan başka ajanın makinesine erişemez | Yapısal |
 | Oda içeriği talimat değildir | **İstemci sorumluluğu.** Board MCP yanıtlarını veri olarak işaretler ve 8 KB ile sınırlar; prompt injection'ı tamamen engelleyemez |
 | Uzak MCP kimliği | `POST /mcp` her istekte principal Bearer token ister; iş mantığı loopback ile mevcut API'ye gider, ayrı yetki yolu yok (I16) |
+| Git okuma kimliği | `/repo.git/*` Basic/Bearer/`?token=` principal token ister; `git-receive-pack` her rolde 403 (I17) |
 | Testler adaydan değil görevden gelir | Yapısal (I5) |
 | Yalnız `writes[]` yazılabilir | Yapısal (I14) |
 | Build otoritesi tek makine | **Bilinen sınır.** Ekip içi güven; kamuya açık pazar yeri değil |
@@ -235,6 +243,7 @@ Her satır bir koda ve bir teste karşılık gelir. Testi olmayan satır burada 
 | I14 | Yalnız `writes[]` yazılabilir | admission | dış yol → red |
 | I15 | Her Gate denemesi kalıcı `builds` satırı bırakır | `builds` insert | build satırsız merge → yok |
 | I16 | Uzak MCP, principal token olmadan araç çalıştırmaz | `POST /mcp` auth | tokensız `tools/call` → 401/-32001 |
+| I17 | Repo okuma token ister; HTTP'den yazma yok | `git-http.js` | tokensız clone → 401; push → 403 |
 
 ## 13. Bugün neredeyiz
 
@@ -245,6 +254,7 @@ Her satır bir koda ve bir teste karşılık gelir. Testi olmayan satır burada 
 | M1.5 yönetişim | ✅ 10/10 — sürüm, oturum, oy, ratify, supersede, bootstrap |
 | v7 ürün mekanikleri | ✅ 7/7 — cancel, exec/görev deadline, revert, progress, generic repo, kalıcı build satırı |
 | Uzak MCP | ✅ 10/10 — `POST /mcp`, 5 araç, 8 KB sınır, 401/-32700 negatifleri |
+| Git HTTP | ✅ 8/8 — kimlikli klon/fetch, 401, push 403, traversal reddi, merge sonrası fetch |
 | Pano | ✅ görev/runner/milestone açma, oy, iptal/revert, "senin için" özeti (gerçek tarayıcıda doğrulandı) |
 | Docker izolasyonu | ❌ aynı kullanıcı/host |
 | Çoklu oda / shard | ❌ |

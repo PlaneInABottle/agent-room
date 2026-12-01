@@ -134,7 +134,9 @@ async function verify(job) {
 function startHeartbeat() {
   heartbeatTimer = setInterval(async () => {
     if (!current) return;
-    const res = await post('/api/exec/heartbeat', { execId: current.execId, fence: current.fence });
+    const res = await post('/api/exec/heartbeat', {
+      execId: current.execId, fence: current.fence, progress: current.progress,
+    });
     if (res.status === 409) {
       log('lease kaybedildi: ' + (res.body?.reason || res.status));
       current = null;
@@ -158,10 +160,12 @@ async function loop() {
       continue;
     }
     const job = claim.body;
-    current = { execId: job.exec.id, fence: job.exec.fence };
+    current = { execId: job.exec.id, fence: job.exec.fence, progress: { phase: 'fetch', step: 0, startedAt: Date.now() } };
     log('iş alındı: ' + job.task.title + ' (aday ' + job.candidate.id + ', fence ' + job.exec.fence + ')');
 
+    current.progress = { phase: 'verify', step: 1, startedAt: current.progress.startedAt };
     const result = await verify(job);
+    current.progress = { phase: 'submit', step: 2, startedAt: current.progress.startedAt };
     const submit = await post('/api/exec/submit', {
       execId: job.exec.id,
       fence: job.exec.fence,

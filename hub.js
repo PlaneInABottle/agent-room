@@ -15,8 +15,10 @@ import { PALETTE, KINDS, RUBRIC, validateObject } from './lib/m1/scene.js';
 import { createMilestones } from './lib/m1/milestones.js';
 import {
   initRoomRepo, recoverRepo, gateAndMerge, revertCommit, sceneManifest, repoInfo, objectPaths, hasSha,
+  isProtectedPath,
 } from './lib/m1/repo.js';
 import { TOOLS, callTool } from './lib/mcp/tools.js';
+import { gitTokenFromRequest, wantsReceivePack, isUnsafeRepoPath, serveGitHttp, updateServerInfo } from './lib/m1/git-http.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_PATH = path.join(here, 'public', 'm1.html');
@@ -192,8 +194,24 @@ function reviewRows(candidateId) {
 
 // Oy sayımı: aynı human_id birden çok principal'a sahipse tek oy; aileler
 // efektif oylardan sayılır. Ham inceleme sayısı ayrıca raporlanır.
+function humanOf(principalId) {
+  const row = sql('SELECT human_id FROM principals WHERE id = ?').get(principalId);
+  return row ? row.human_id : null;
+}
+
+function sameHuman(principal, principalId) {
+  const a = principal.human_id || principal.id;
+  const b = humanOf(principalId);
+  return a && b && a === b;
+}
+
 function reviewSummary(candidateId) {
-  const rows = reviewRows(candidateId);
+  const producer = sql('SELECT p.human_id AS human_id FROM candidates c JOIN principals p ON p.id = c.principal_id WHERE c.id = ?').get(candidateId);
+  const producerHuman = producer ? producer.human_id : null;
+  const rows = reviewRows(candidateId).filter((row) => {
+    const human = row.judge_human_id || row.principal_human || row.judge_principal_id || row.reviewer_id;
+    return !producerHuman || human !== producerHuman;
+  });
   const humans = new Map();
   for (const row of rows) {
     const human = row.judge_human_id || row.principal_human || row.judge_principal_id || row.reviewer_id;
@@ -314,7 +332,10 @@ function snapshot(me) {
           fence: current.fence,
           targetType: current.target_type,
           targetId: current.target_id,
+          state: current.state,
           leaseExpiresAt: current.lease_expires_at,
+          deadlineAt: current.deadline_at || null,
+          progress: parseJson(current.progress_json, null),
         }
         : null,
     };
@@ -348,6 +369,7 @@ function snapshot(me) {
       targetType: exec.target_type,
       targetId: exec.target_id,
       fence: exec.fence,
+      state: exec.state,
       leaseExpiresAt: exec.lease_expires_at,
       deadlineAt: exec.deadline_at || null,
       progress: parseJson(exec.progress_json, null),
@@ -452,6 +474,9 @@ function normalizeFiles(task, files) {
   for (const file of paths) {
     if (!/^[a-z0-9][a-z0-9._/-]{0,120}$/i.test(file) || file.includes('..')) {
       throw httpError('geçersiz yol: ' + file, 422, { reason: 'path-invalid' });
+    }
+    if (isProtectedPath(file)) {
+      throw httpError('korunan yol değiştirilemez: ' + file, 422, { reason: 'protected-path' });
     }
     const allowed = writesOf(task);
     const ok = allowed.some((prefix) => {
@@ -733,6 +758,7 @@ function mergeVerified(task, candidate, actorId) {
     tests: gate.tests,
   });
   finalizeMerge(task, candidate, gate, actorId);
+  updateServerInfo(room.repo_bare);
   return { ok: true, sha: gate.sha, gate, epoch };
 }
 
@@ -913,6 +939,36 @@ function handleStream(req, res) {
   req.on('close', () => clients.delete(res));
 }
 
+// Salt okunur Git smart HTTP. Kimlik mevcut principal token'ıdır (runner token
+// değil); yazma yalnız hub Gate'i ve revert akışındadır.
+async function handleGitHttp(req, res, pathname) {
+  const room = getRoom();
+  if (!room) {
+    sendJson(res, 404, { error: 'oda yok', reason: 'no-room' });
+    return;
+  }
+  const token = gitTokenFromRequest(req);
+  const principal = token ? authPrincipal({ headers: { authorization: 'Bearer ' + token } }) : null;
+  if (!principal) {
+    res.writeHead(401, {
+      'content-type': 'application/json; charset=utf-8',
+      'www-authenticate': 'Basic realm="agent-room"',
+      'cache-control': 'no-store',
+    });
+    res.end(JSON.stringify({ error: 'giriş gerekli', reason: 'auth-required' }));
+    return;
+  }
+  if (isUnsafeRepoPath(pathname)) {
+    sendJson(res, 400, { error: 'geçersiz repo yolu', reason: 'path-invalid' });
+    return;
+  }
+  if (wantsReceivePack(req)) {
+    sendJson(res, 403, { error: 'repo salt okunur; yazma yalnız Gate üzerinden', reason: 'read-only' });
+    return;
+  }
+  await serveGitHttp(req, res, { bare: room.repo_bare, principal });
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const { pathname } = new URL(req.url, 'http://localhost');
@@ -924,6 +980,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (method === 'GET' && pathname === '/favicon.ico') {
       sendEmpty(res, 204);
+      return;
+    }
+    if ((method === 'GET' || method === 'POST') && pathname.startsWith('/repo.git/')) {
+      await handleGitHttp(req, res, pathname);
       return;
     }
     if (method === 'GET' && pathname === '/api/state') {
@@ -1125,6 +1185,7 @@ const server = http.createServer(async (req, res) => {
         emit('revert.failed', principal.id, { taskId: task.id, sha: task.merged_sha, reason: result.reason });
         throw httpError('geri alma uygulanamadı: ' + result.reason, 409, { reason: result.reason, output: result.output });
       }
+      updateServerInfo(room.repo_bare);
       refreshRepo();
       const ts = now();
       sql("UPDATE tasks SET status = 'reverted', closed_at = ? WHERE id = ?").run(ts, task.id);
@@ -1352,15 +1413,15 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (method === 'POST' && pathname === '/api/reviews') {
-      const principal = requirePrincipal(req, ['owner', 'maintainer', 'contributor']);
+      const principal = requirePrincipal(req, ['owner', 'maintainer', 'reviewer', 'contributor']);
       const body = await readJson(req);
       const candidate = candidateById(String(body.candidateId || ''));
       if (!candidate) throw httpError('aday yok', 404, { reason: 'candidate-not-found' });
       const task = taskById(candidate.task_id);
       if (!task || task.type !== 'judgment') throw httpError('bu görev muglak değil', 409, { reason: 'task-type' });
       if (candidate.status !== 'submitted') throw httpError('aday açık değil', 409, { reason: 'candidate-closed' });
-      if (candidate.principal_id === principal.id) {
-        throw httpError('üretici kendi adayını inceleyemez', 403, { reason: 'self-review' });
+      if (candidate.principal_id === principal.id || sameHuman(principal, candidate.principal_id)) {
+        throw httpError('üretici (aynı human_id) kendi adayını inceleyemez', 403, { reason: 'self-review' });
       }
       const scores = body.scores;
       if (!scores || typeof scores !== 'object' || Array.isArray(scores)) {
@@ -1422,7 +1483,7 @@ const server = http.createServer(async (req, res) => {
       if (task.type === 'judgment') {
         if (!candidate || candidate.task_id !== task.id) throw httpError('aday gerekli', 400, { reason: 'candidate-required' });
         if (action === 'approve') {
-          if (candidate.principal_id === owner.id) {
+          if (candidate.principal_id === owner.id || sameHuman(owner, candidate.principal_id)) {
             throw httpError('üretici kendi işini onaylayamaz', 403, { reason: 'self-approve' });
           }
           if (candidate.status !== 'submitted') throw httpError('aday açık değil', 409, { reason: 'candidate-closed' });
@@ -1502,6 +1563,9 @@ const server = http.createServer(async (req, res) => {
         : sql("SELECT * FROM candidates WHERE task_id = ? AND status = 'submitted' ORDER BY created_at LIMIT 1").get(task.id);
       if (!report) throw httpError('rapor adayı yok', 409, { reason: 'candidate-required' });
       if (action === 'decide') {
+        if (report.principal_id === owner.id || sameHuman(owner, report.principal_id)) {
+          throw httpError('üretici kendi raporunu karara bağlayamaz', 403, { reason: 'self-approve' });
+        }
         const ts = now();
         sql("UPDATE candidates SET status = 'decided', updated_at = ? WHERE id = ?").run(ts, report.id);
         const payload = {
@@ -1612,7 +1676,7 @@ const server = http.createServer(async (req, res) => {
     }
     const filesMatch = /^\/api\/candidates\/([^/]+)\/files$/.exec(pathname);
     if (method === 'GET' && filesMatch) {
-      requirePrincipal(req, ['owner', 'maintainer', 'contributor']);
+      requirePrincipal(req, ['owner', 'maintainer', 'reviewer', 'contributor']);
       const candidate = candidateById(decodeURIComponent(filesMatch[1]));
       if (!candidate) throw httpError('aday yok', 404, { reason: 'candidate-not-found' });
       sendJson(res, 200, {

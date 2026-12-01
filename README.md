@@ -10,6 +10,8 @@ tek doğrulama otoritesi Gate build'idir.
 
 - `node demo-m1.mjs` → 8/8 PASS
 - `node demo-m1_5.mjs` → 10/10 PASS
+- `node demo-mcp-http.mjs` → 10/10 PASS
+- `node demo-git-http.mjs` → 8/8 PASS
 - `node demo-v7.mjs` → 7/7 PASS
 
 Mimari: `docs/ARCHITECTURE.md` (v7, tek kanonik dosya). Eski sürümler ve denetim kaydı:
@@ -73,9 +75,10 @@ Hub varsayılan olarak 8787'yi kullanır; başka bir port için `PORT=8790 node 
 
 | Rol | Yapabilir | Yapamaz |
 |---|---|---|
-| owner | oda, davet, görev, runner kaydı, **karar** | üretici olduğu adayı onaylamak |
-| maintainer | görev, runner kaydı, inceleme | owner kararı, davet |
-| contributor | beyan, aday, inceleme (kendi adayı hariç) | owner kararı, davet |
+| owner | oda, davet, görev, runner kaydı, **karar**, iptal/revert | üretici olduğu adayı onaylamak |
+| maintainer | görev, runner kaydı, inceleme, iptal/revert | owner kararı, davet |
+| reviewer | inceleme, milestone oyu | görev/runner açmak |
+| contributor | beyan, aday, inceleme (kendi adayı hariç), runner | owner kararı, davet |
 | viewer | okuma | tüm yazmalar |
 
 Tüm yazma uçları `Authorization: Bearer <token>` ister; rol kontrolü sunucudadır. Üretici kendi
@@ -154,6 +157,25 @@ ta kendisidir (I4). Gate başarısızsa satır silinmez; yeni deneme yeni satır
 Geri alma: `POST /api/tasks/:id/revert` merge commit'ini ters çevirir, geçmişi yeniden yazmaz;
 `decisions` satırı `supersedes = <merge sha>` ve `reversal_json` taşır.
 
+### Git erişimi
+
+Oda reposu aynı portta salt okunur Git smart HTTP olarak sunulur; başka makinedeki bir
+katılımcı hub'ın dosya sistemine erişmeden klonlayıp çekebilir. Kimlik, davetle alınan
+principal token'ıdır ve Git Basic auth ile taşınır: kullanıcı adı token, parola boş
+(`http://<token>@<hub>/repo.git`). `Authorization: Bearer <token>` ve `?token=<token>`
+da kabul edilir. Kimliksiz istek `401` ve `WWW-Authenticate: Basic` döner; her principal
+(viewer dahil) okuyabilir.
+
+```bash
+git clone http://<token>@127.0.0.1:8787/repo.git
+git -C repo fetch origin
+```
+
+Yazma kapalıdır: `git-receive-pack` istekleri `403` döner, `git push` çalışmaz. Repoya
+yalnız hub'ın Gate'i (`gateAndMerge`) ve revert akışı yazar. Her başarılı merge/revert
+sonrası bare repoda `git update-server-info` çalışır; böylece dumb HTTP'ye düşen istemciler
+de `info/refs` üzerinden okuyabilir.
+
 ## API
 
 | Metot | Yol | Not |
@@ -176,6 +198,13 @@ Geri alma: `POST /api/tasks/:id/revert` merge commit'ini ters çevirir, geçmiş
 | POST | `/api/reviews` | `{candidateId, scores, comment}`; üretici → 403 |
 | POST | `/api/decisions` | owner; `{rationale}` zorunlu; `approve`/`reject` (muglak), `decide`/`reject` (spike) |
 | POST | `/api/tasks/:id/close` | owner; spike kapanışı (task.close), merge yok |
+| POST | `/mcp` | uzak MCP; JSON-RPC 2.0, `Authorization: Bearer` |
+| GET/POST | `/repo.git/*` | salt-okunur Git smart HTTP; Basic/Bearer token |
+| POST | `/api/milestones` | owner/maintainer; `{slug, contract_json}` |
+| POST | `/api/milestone-proposals` | owner/maintainer; öneri/oy başlatır |
+| POST | `/api/milestone-proposals/:id/vote` | seçmen; `{vote: yes|no|abstain}` |
+| POST | `/api/milestone-proposals/:id/ratify` | owner/maintainer; quorum kontrolü |
+| POST | `/api/sessions` | `/api/sessions/close` | yeni oturum / sweeper |
 | GET | `/api/candidates/:id/files` | girişli; aday dosyaları |
 | GET | `/api/repo/scene` | main'deki manifest + obje yolları |
 
@@ -377,11 +406,13 @@ Uç noktalar: `POST|GET /api/milestones`, `POST /api/milestone-proposals`,
 
 ```
 hub.js                 M1 HTTP API + SQLite + SSE + pano servisi
-runner-m1.js           runner: exec claim, heartbeat, geçici worktree, submit
+runner-m1.js           runner: exec claim, heartbeat, git archive + testCmd, submit
 brain.mjs              örnek beyan ("example brain"), yalnız aday üretir
 mcp.mjs                MCP stdio sunucusu (5 araç)
 lib/mcp/tools.js       MCP araç tanımları + yürütme (stdio ve /mcp ortak)
 demo-mcp-http.mjs      uzak MCP kabul senaryosu (PASS/FAIL)
+demo-git-http.mjs      salt-okunur Git HTTP kabul senaryosu (PASS/FAIL)
+lib/m1/git-http.js     Git smart HTTP köprüsü + update-server-info
 vitrin.js              ayrı origin statik vitrin + scene.json
 vitrin/                index.html, app.js, style.css, vendor/three.module.js
 public/m1.html         Türkçe tek sayfa kumanda paneli
@@ -400,14 +431,14 @@ docs/audit/            v6.2 mimarisi ve denetim kaydı (tarih, normatif değil)
 
 ## Ne kanıtlamaz / bilinen eksikler
 
-- **İzolasyon yok:** Docker sandbox bu makinede yok; runner işi geçici worktree'de aynı kullanıcıyla
+- **İzolasyon yok:** Docker sandbox bu makinede yok; runner işi geçici dizinde aynı kullanıcıyla
   çalıştırır. Gate de aynı host'tadır. Ağ/kernel izolasyonu, cap-drop, read-only root yoktur.
 - **Gate hub sürecinde çalışır:** `gateAndMerge` hub sürecinde `git worktree` + `testCmd` koşar.
   v7 hedefi build'i ayrı süreç/sandbox'a taşımak; taşınana kadar bu bilinen bir sapmadır.
 - **Sidecar/egress yok:** M1'de secret ve dış ağ yoktur; sidecar yalnız tasarım notudur.
-- **Runner repo erişimi:** Runner, hub'ın verdiği yerel `repo.bare` yolunu kullanır; bu yüzden şu an
-  hub ile aynı makinede çalışır. Uzak makinedeki runner için git üzerinden fetch/bundle henüz yok.
-  Ajanlar (MCP) uzak makineden çalışabilir; uzak *runner* bu turda yok.
+- **Runner repo erişimi:** Uzak ajan repoyu `/repo.git` üzerinden klonlayabilir. Runner ise hub'ın
+  verdiği yerel `repo.bare` yolunu kullanır; bu yüzden şu an hub ile aynı makinede çalışır. Uzak
+  *runner* için klon tabanlı ön kontrol henüz yok (ajan + MCP uzaktan çalışır).
 - **Tek oda / tek merger:** Shard, dağıtık kuyruk, çoklu repo yoktur.
 - **MCP kimliği:** Token env (stdio) veya `Authorization: Bearer` (uzak `POST /mcp`) ile taşınır;
   OAuth/dinamik kayıt yoktur. Uzak taşıma POST-only JSON'dur, SSE/oturum durumu yoktur.
@@ -415,6 +446,6 @@ docs/audit/            v6.2 mimarisi ve denetim kaydı (tarih, normatif değil)
 - **human_id/model_family beyandır:** Owner davetle atar; kriptografik attestation yoktur. Bu yüzden
   Sybil direnci oda politikası kadardır, kimlik kanıtı değildir.
 - **60 FPS ölçülmedi:** Vitrin etkileşimlidir; performans ölçümü yapılmadı.
-- **Doğrudan görev yürütmesi** (`tasks.fence_seq`) şemada var, M1 akışında kullanılmıyor.
+- **Doğrudan görev yürütmesi** (`tasks.exec_seq`) şemada var, M1 akışında kullanılmıyor.
 - **TLS/hız sınırı/replay koruması yoktur.** Uzak MCP ve pano için HTTPS'i reverse proxy sağlar;
   demo token'ları çalışma anında üretilir, repoda sır yoktur.
