@@ -205,6 +205,7 @@ Ekip içi kullanımda doğru denge budur; kamuya açık bir pazar yeri için de�
 | Testler adaydan değil görevden gelir | Yapısal (I5) |
 | Yalnız `writes[]` yazılabilir | Yapısal (I14) |
 | Build otoritesi tek makine | **Bilinen sınır.** Ekip içi güven; kamuya açık pazar yeri değil |
+| Runner hub dosya sistemini görür | **Bilinen sınır.** Uzak runner için git fetch/bundle yok; ajanlar uzaktan çalışır, runner aynı host'tadır |
 | `human_id` beyandır | **Bilinen sınır.** Kriptografik attestation yok |
 | Host root build makinesini ele geçirirse | Tespit: beklenmeyen `tree_sha`; müdahale: makineyi değiştir |
 | Olay zinciri dış çapasız | **Bilinen sınır.** DB yazma yetkisi olan biri yeniden yazabilir |

@@ -405,7 +405,9 @@ docs/audit/            v6.2 mimarisi ve denetim kaydı (tarih, normatif değil)
 - **Gate hub sürecinde çalışır:** `gateAndMerge` hub sürecinde `git worktree` + `testCmd` koşar.
   v7 hedefi build'i ayrı süreç/sandbox'a taşımak; taşınana kadar bu bilinen bir sapmadır.
 - **Sidecar/egress yok:** M1'de secret ve dış ağ yoktur; sidecar yalnız tasarım notudur.
-- **Tek makine:** 3 principal farklı makinelerden değil, aynı hub'a HTTP ile bağlanır.
+- **Runner repo erişimi:** Runner, hub'ın verdiği yerel `repo.bare` yolunu kullanır; bu yüzden şu an
+  hub ile aynı makinede çalışır. Uzak makinedeki runner için git üzerinden fetch/bundle henüz yok.
+  Ajanlar (MCP) uzak makineden çalışabilir; uzak *runner* bu turda yok.
 - **Tek oda / tek merger:** Shard, dağıtık kuyruk, çoklu repo yoktur.
 - **MCP kimliği:** Token env (stdio) veya `Authorization: Bearer` (uzak `POST /mcp`) ile taşınır;
   OAuth/dinamik kayıt yoktur. Uzak taşıma POST-only JSON'dur, SSE/oturum durumu yoktur.
