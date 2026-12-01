@@ -8,6 +8,8 @@ salt-okunur Git HTTP (`/repo.git`), milestone yönetişimi, 3D vitrin. Kanonik m
 ## Gereksinimler
 - Node >= 22.5 (`node:sqlite`). Bağımlılık yok (`node_modules` yok).
 - `git` (`git http-backend` dağıtımda hazır olmalı) ve `tar`.
+- Docker (Daemon + `node:22-alpine`): Gate kabul testini sandbox'ta koşar; yoksa `GATE_SANDBOX=none`
+  ile yerel süreç fallback'i çalışır. `GATE_SANDBOX=auto|docker|none`.
 - Demolar gerçek hub süreci başlatır ve `/tmp` altında geçici `DATA_DIR` kullanır;
   sır içermez, repoda token yoktur.
 
@@ -15,7 +17,7 @@ salt-okunur Git HTTP (`/repo.git`), milestone yönetişimi, 3D vitrin. Kanonik m
 ```bash
 node demo-m1.mjs        # 9/9  — uçtan uca: kimlik, görev, gate+merge, restart, sahne revert, vitrin
 node demo-m1_5.mjs      # 10/10 — milestone sürüm/oturum/oy/ratify/supersede
-node demo-v7.mjs        # 9/9  — cancel, deadline, revert, progress, generic repo, builds, runner dayanıklılığı, çökme kurtarma
+node demo-v7.mjs        # 10/10 — cancel, deadline, revert, progress, generic repo, builds, runner dayanıklılığı, çökme kurtarma, async sandbox Gate
 node demo-mcp-http.mjs # 10/10 — uzak POST /mcp
 node demo-git-http.mjs  # 8/8  — salt-okunur Git smart HTTP
 npm test                # beşini sırayla çalıştırır

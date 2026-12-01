@@ -12,7 +12,7 @@ tek doğrulama otoritesi Gate build'idir.
 - `node demo-m1_5.mjs` → 10/10 PASS
 - `node demo-mcp-http.mjs` → 10/10 PASS
 - `node demo-git-http.mjs` → 8/8 PASS
-- `node demo-v7.mjs` → 9/9 PASS
+- `node demo-v7.mjs` → 10/10 PASS
 
 Mimari: `docs/ARCHITECTURE.md` (v7, tek kanonik dosya). Eski sürümler ve denetim kaydı:
 `docs/audit/` (normatif değil).
@@ -347,7 +347,7 @@ Sahne: 8×8 zemin, kutular/küreler/koniler; sürükle-döndür, tekerlek-yakın
    çözülür, main ilerler, görev `reverted` olur ve sahne obje sayısı tam 1 azalır; aynı görevin
    ikinci geri alınması 409 `not-merged` döner.
 
-## v7 — ürün mekanikleri (`demo-v7.mjs`, 9/9)
+## v7 — ürün mekanikleri (`demo-v7.mjs`, 10/10)
 
 1. Generic repo: görev `writes:['src/']` ile açılır; `objects/` adayı 422 alır, `src/` merge olur;
    `testCmd` mevcut olmayan bir dosyayı gösterirse görev 400 `test-cmd-path` alır; `./`/`//` içeren
@@ -455,8 +455,9 @@ docs/audit/            v6.2 mimarisi ve denetim kaydı (tarih, normatif değil)
 
 ## Ne kanıtlamaz / bilinen eksikler
 
-- **İzolasyon yok:** Docker sandbox bu makinede yok; runner işi geçici dizinde aynı kullanıcıyla
-  çalıştırır. Gate de aynı host'tadır. Ağ/kernel izolasyonu, cap-drop, read-only root yoktur.
+- **Runner ön kontrolü izole değildir:** Gate kabul testi Docker sandbox'ta koşar (ağ yok, cap
+  yok, read-only rootfs); ancak runner'ın yerel ön kontrolü aday kodunu hub kullanıcısıyla aynı
+  makinede çalıştırır. Gerçek çok-makine runner'da bu katılımcının kendi sandbox'ına taşınır.
 - **Sahne revert'i build gerektirir:** eski bir sahne merge'i geri alınırken `scene.json` çakışması
   `scripts/build-scene.mjs` ile çözülür; build script'i olmayan repolarda çakışma 409
   `revert-conflict` döner. Build'in kendisi Gate'teki gibi hub sürecinde koşar.
@@ -465,8 +466,8 @@ docs/audit/            v6.2 mimarisi ve denetim kaydı (tarih, normatif değil)
   (b) push'tan sonra çökme: ağaç main'dedir, retry `path-exists` alır, `building` satırı görünür
   kalır ve owner görevi elle çözer (cancel/reopen veya karar). Kayıtlı build satırı olmadan merge
   yoktur. Tek yazarlı normal akışta gözlenmez.
-- **Gate hub sürecinde çalışır:** `gateAndMerge` hub sürecinde `git worktree` + `testCmd` koşar.
-  v7 hedefi build'i ayrı süreç/sandbox'a taşımak; taşınana kadar bu bilinen bir sapmadır.
+- **Gate fallback'i:** Docker yoksa (`GATE_SANDBOX=none`) kabul testi hub sürecinde koşar; aday
+  kodu hub kullanıcısı ayrıcalıklarıyla görür. Async'dir (hub bloke olmaz), sandbox değildir.
 - **Sidecar/egress yok:** M1'de secret ve dış ağ yoktur; sidecar yalnız tasarım notudur.
 - **Runner repo erişimi:** Uzak ajan repoyu `/repo.git` üzerinden klonlayabilir. Runner ise hub'ın
   verdiği yerel `repo.bare` yolunu kullanır; bu yüzden şu an hub ile aynı makinede çalışır. Uzak

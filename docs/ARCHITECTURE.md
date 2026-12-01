@@ -175,7 +175,8 @@ Ekip içi kullanımda doğru denge budur; kamuya açık bir pazar yeri için de�
 
 ## 8. Merge
 
-- Tek repo, tek `main`, tek yazar (verifier süreci). `--ff-only`. Force-push yok.
+- Tek repo, tek `main`, tek yazar. `--ff-only`. Force-push yok. Gate async koşar ve aynı anda
+  en fazla bir Gate çalışır (mutex); hub test sırasında panoyu/heartbeat'leri kesintisiz sunar.
 - Dosyalar güncel main'in worktree'sine yazılır; yol zaten varsa veya write seti dışındaysa aday
   `rejected` olur (çakışma = yeni aday turu).
 - Merge commit'i **verifier** atar; yazar kimliği odadır, ajan değil.
@@ -223,7 +224,8 @@ Ekip içi kullanımda doğru denge budur; kamuya açık bir pazar yeri için de�
 | Testler adaydan değil görevden gelir | Yapısal (I5) |
 | Yalnız `writes[]` yazılabilir | Yapısal (I14) |
 | Build otoritesi tek makine | **Bilinen sınır.** Ekip içi güven; kamuya açık pazar yeri değil |
-| Gate, hub sürecinde senkron koşar | **Bilinen sınır.** `test_cmd` süresince hub'un event loop'u bloke olur (tavan 60 sn): SSE, heartbeat ve tüm istekler bekler; uzun build sırasında başka runner'ların lease'i düşebilir. Hedef: build'i ayrı süreç/sandbox'a taşımak |
+| Gate testi async koşar | `test_cmd` ayrı süreçte (Docker müsaitse `--network none --cap-drop ALL --read-only` sandbox'ta, değilse yerel `spawn`) koşar; hub test sırasında yanıt verir. Gate'ler in-process mutex ile sıralanır (tek merger, I3) |
+| Sandbox fallback'i | Docker yoksa kabul testi hub kullanıcısıyla aynı makinede koşar — **bilinen sınır.** `runGuarded` tek fonksiyondur; mikroVM tier'ine geçiş oradan yapılır (bkz. §14) |
 | Runner kimliği | Aynı `runnerId`'yi başka principal devralamaz; yeniden kayıt (token rotasyonu) yalnız owner'a açıktır (I18) |
 | Gate/push ile build sonucu arası crash | (a) Push'tan önce çökme: açılışta `recoverWedgedWinners` kazananı bırakır, retry normal merge eder. (b) Push'tan sonra çökme: ağaç main'dedir, retry `path-exists` alır, `building` satırı görünür kalır ve owner görevi elle çözer (cancel/reopen veya karar). Kayıtlı `builds` satırı olmadan merge yoktur |
 | Gate commit kapsamı | Commit'e yalnız aday yolları + üretilen `scene.json` girer; kabul testinin worktree çıktısı main'e sızmaz |
@@ -267,7 +269,9 @@ Her satır bir koda ve bir teste karşılık gelir. Testi olmayan satır burada 
 | M0 mozaik PoC | silindi (M1 kapsıyor) |
 | M1 dikey dilim | ✅ 9/9 — kimlik, repo, gate+merge, MCP, judgment, spike, restart, vitrin, sahne revert |
 | M1.5 yönetişim | ✅ 10/10 — sürüm, oturum, oy, ratify, supersede, bootstrap |
-| v7 ürün mekanikleri | ✅ 9/9 — cancel, exec/görev deadline, revert, progress, generic repo, kalıcı build satırı, runner dayanıklılığı, çökme kurtarma |
+| v7 ürün mekanikleri | ✅ 10/10 — cancel, deadline, revert, progress, generic repo, builds, runner dayanıklılığı, çökme kurtarma, async sandbox Gate |
+| Docker sandbox Gate | ✅ auto-detect + EROFS izolasyon kanıtı; hub uzun Gate'te 9 ms yanıt veriyor; Gate'ler sıralı |
+| Motion (ortak animasyon) | ✅ 3 principal'in orbit/spin/bob adayları main'e merge; vitrin /scene.json'dan doğrulandı |
 | Uzak MCP | ✅ 10/10 — `POST /mcp`, 5 araç, 8 KB sınır, 401/-32700 negatifleri |
 | Git HTTP | ✅ 8/8 — kimlikli klon/fetch, 401, push 403, traversal reddi, merge sonrası fetch |
 | Pano | ✅ görev/runner/milestone açma, oy, iptal/revert, "senin için" özeti (gerçek tarayıcıda doğrulandı) |
@@ -291,6 +295,7 @@ bir *bilinen sapma* olarak kalır, "uygulandı" sayılmaz.
 | `agent_scores` / `predictions` / D0-D3 yönlendirme | Soğuk başlangıçta skor yok; önce ölçüm |
 | Ön büro (beyin fırtınası, dalga planlama, anayasa) | Ayrı bir ürün; v1'de kullanıcısı yok |
 | Merge train | Eşzamanlı merge > 20 olunca; önce darboğazı ölç |
+| MikroVM sandbox tier (Microsandbox / E2B Embed) | Tehdit modeli ekip içi; KVM kurulumu + ikinci runtime. Yabancı katılımcı kabul edilirse `runGuarded` tek fonksiyon değişimiyle geçilir |
 | MCP SSE taşıması / OAuth | Uzak MCP POST-only JSON; SSE isteyen istemci için ayrı taşıma, OAuth için kimlik sağlayıcı gerekir |
 | Audit closure tabloları | `docs/audit/` altında tarih; normatif belge changelog değil |
 
