@@ -131,9 +131,9 @@ async function main() {
   });
 
   // 8 KB sınırını aşacak kadar büyük bir spec ki kırpma bayrağı gerçekten tetiklensin.
-  expect(await api('POST', '/api/tasks', {
+  const bigTask = expect(await api('POST', '/api/tasks', {
     type: 'deterministic', title: 'buyuk spec gorevi', spec: { note: 'x'.repeat(12000) },
-  }, owner), 201, 'gorev');
+  }, owner), 201, 'gorev').task;
 
   await step('tools/call state_get <= 8192 bayt ve truncated', async () => {
     const res = await rpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'state_get', arguments: {} } }, owner);
@@ -144,7 +144,18 @@ async function main() {
     if (bytes > 8192) throw new Error('state_get ' + bytes + ' bayt');
     const payload = JSON.parse(text);
     if (payload.truncated !== true) throw new Error('truncated yok: ' + Object.keys(payload).join(','));
-    return bytes + ' bayt, truncated';
+    const claim = await rpc({
+      jsonrpc: '2.0', id: 41, method: 'tools/call',
+      params: { name: 'task_claim', arguments: { taskId: bigTask.id } },
+    }, owner);
+    expect(claim, 200, 'task_claim');
+    const claimText = claim.body.result.content[0].text;
+    const claimBytes = Buffer.byteLength(claimText);
+    if (claimBytes > 8192) throw new Error('task_claim ' + claimBytes + ' bayt');
+    const claimBody = Buffer.byteLength(JSON.stringify(claim.body));
+    if (claimBody > 8192) throw new Error('task_claim gövde ' + claimBody + ' bayt');
+    if (JSON.parse(claimText).truncated !== true) throw new Error('task_claim truncated yok');
+    return bytes + ' bayt state_get, ' + claimBytes + ' bayt task_claim';
   });
 
   await step('tools/call tasks_list oda ve görevleri döner', async () => {

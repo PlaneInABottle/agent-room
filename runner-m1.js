@@ -2,7 +2,7 @@
 // Runner: exec claim, lease/heartbeat, geçici worktree'de ön kontrol, submit.
 // Runner çıktısı yayınlanmaz; yayın Gate + merger'ın işidir.
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -70,15 +70,50 @@ function parseTestOutput(output) {
   return { pass: pass ? Number(pass[1]) : 0, fail: fail ? Number(fail[1]) : 0 };
 }
 
-function runTests(cwd, testCmd) {
+// spawnSync heartbeat'i bloklar; spawn + await lease'in canlı kalmasını sağlar.
+function runProcess(cmd, argv, { cwd, timeout = 60000, input = null, maxBuffer = 8 * 1024 * 1024 } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, argv, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    const out = [];
+    const err = [];
+    let size = 0;
+    let settled = false;
+    let timer = null;
+    const finish = (status, extra = '') => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      const buffer = Buffer.concat(out);
+      resolve({
+        status,
+        buffer,
+        stdout: buffer.toString('utf8'),
+        stderr: Buffer.concat(err).toString('utf8') + extra,
+      });
+    };
+    child.stdout.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBuffer) {
+        child.kill('SIGKILL');
+        finish(null, '\nçıktı sınırı aşıldı');
+        return;
+      }
+      out.push(chunk);
+    });
+    child.stderr.on('data', (chunk) => err.push(chunk));
+    child.on('error', (error) => finish(null, '\n' + error.message));
+    child.on('close', (status) => finish(status));
+    if (timeout) timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, timeout);
+    child.stdin.on('error', () => {});
+    child.stdin.end(input || undefined);
+  });
+}
+
+async function runTests(cwd, testCmd) {
   const cmd = String(testCmd || 'node --test').trim();
   const argv = cmd.split(/\s+/);
-  const res = spawnSync(argv[0], argv.slice(1), {
-    cwd,
-    encoding: 'utf8',
-    timeout: 60000,
-  });
-  const output = String(res.stdout || '') + String(res.stderr || '');
+  const res = await runProcess(argv[0], argv.slice(1), { cwd, timeout: 60000 });
+  const output = res.stdout + res.stderr;
   return {
     passed: res.status === 0,
     tests: parseTestOutput(output),
@@ -93,31 +128,35 @@ async function verify(job) {
     // Pre-check bare repoda worktree açmaz: eşzamanlı runner'lar ve Gate aynı
     // repo.git/worktrees dizinini yarışa sokmasın. Arşiv çıkarmak yeterli.
     fs.mkdirSync(work, { recursive: true });
-    const archive = execFileSync('git', ['-C', job.repo.bare, 'archive', '--format=tar', job.candidate.baseSha], {
-      stdio: ['ignore', 'pipe', 'pipe'],
+    if (current) current.progress = { phase: 'fetch', step: 1, startedAt: current.progress.startedAt };
+    const archive = await runProcess('git', ['-C', job.repo.bare, 'archive', '--format=tar', job.candidate.baseSha], {
       timeout: 30000,
       maxBuffer: 64 * 1024 * 1024,
     });
-    const untar = spawnSync('tar', ['-x', '-C', work], { input: archive, timeout: 30000 });
-    if (untar.status !== 0) throw new Error('arşiv açılamadı: ' + String(untar.stderr || ''));
+    if (archive.status !== 0) throw new Error('arşiv alınamadı: ' + archive.stderr.slice(-400));
+    const untar = await runProcess('tar', ['-x', '-C', work], { timeout: 30000, input: archive.buffer });
+    if (untar.status !== 0) throw new Error('arşiv açılamadı: ' + untar.stderr.slice(-400));
+    if (current) current.progress = { phase: 'extract', step: 2, startedAt: current.progress.startedAt };
     for (const [file, content] of Object.entries(job.candidate.files)) {
       const target = path.resolve(work, file);
       if (!target.startsWith(work + path.sep)) throw new Error('yol repo dışında: ' + file);
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, content);
     }
+    if (current) current.progress = { phase: 'build', step: 3, startedAt: current.progress.startedAt };
     // Üretilen manifest yalnız Gate/merger'ın işi; burada yalnız ön kontrol için üretilir.
     if (fs.existsSync(path.join(work, 'scripts', 'build-scene.mjs'))) {
-      const build = spawnSync(process.execPath, ['scripts/build-scene.mjs'], { cwd: work, encoding: 'utf8', timeout: 30000 });
+      const build = await runProcess(process.execPath, ['scripts/build-scene.mjs'], { cwd: work, timeout: 30000 });
       if (build.status !== 0) {
         return {
           passed: false,
           tests: { pass: 0, fail: 0 },
-          outputTail: (String(build.stdout || '') + String(build.stderr || '')).slice(-1500),
+          outputTail: (build.stdout + build.stderr).slice(-1500),
         };
       }
     }
-    return runTests(work, job.task && job.task.testCmd);
+    if (current) current.progress = { phase: 'test', step: 4, startedAt: current.progress.startedAt };
+    return await runTests(work, job.task && job.task.testCmd);
   } catch (err) {
     return {
       passed: false,

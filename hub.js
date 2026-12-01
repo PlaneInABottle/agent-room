@@ -15,7 +15,7 @@ import { PALETTE, KINDS, RUBRIC, validateObject } from './lib/m1/scene.js';
 import { createMilestones } from './lib/m1/milestones.js';
 import {
   initRoomRepo, recoverRepo, gateAndMerge, revertCommit, sceneManifest, repoInfo, objectPaths, hasSha,
-  isProtectedPath, testCmdPaths, pathExistsAt,
+  isProtectedPath, isCleanRepoPath, testCmdPaths, pathExistsAt,
 } from './lib/m1/repo.js';
 import { TOOLS, callTool } from './lib/mcp/tools.js';
 import { gitTokenFromRequest, wantsReceivePack, isUnsafeRepoPath, serveGitHttp, updateServerInfo } from './lib/m1/git-http.js';
@@ -474,6 +474,9 @@ function normalizeFiles(task, files) {
   for (const file of paths) {
     if (!/^[a-z0-9][a-z0-9._/-]{0,120}$/i.test(file) || file.includes('..')) {
       throw httpError('geçersiz yol: ' + file, 422, { reason: 'path-invalid' });
+    }
+    if (!isCleanRepoPath(file)) {
+      throw httpError('yol kanonik değil: ' + file, 422, { reason: 'path-invalid' });
     }
     if (isProtectedPath(file) || testCmdPaths(testCmdOf(task)).includes(file)) {
       throw httpError('korunan yol değiştirilemez: ' + file, 422, { reason: 'protected-path' });
@@ -1111,6 +1114,11 @@ const server = http.createServer(async (req, res) => {
         ? body.writes.map((w) => String(w)).filter((w) => /^[a-z0-9][a-z0-9._/-]*$/i.test(w) && !w.includes('..')).slice(0, 20)
         : ['objects/', 'reports/'];
       if (!writes.length) throw httpError('writes[] geçersiz', 400, { reason: 'writes-invalid' });
+      const explicitWrites = Array.isArray(body.writes) && body.writes.length > 0;
+      const coversObjects = writes.some((w) => w.replace(/\/$/, '') === 'objects');
+      if (type === 'deterministic' && explicitWrites && coversObjects && (!String(spec.objectId || '').trim())) {
+        throw httpError('objects/ hedefleyen görev spec.objectId ister', 400, { reason: 'spec-invalid' });
+      }
       const deadlineMs = Number.isFinite(Number(body.deadlineMs)) && Number(body.deadlineMs) > 0
         ? Math.min(Number(body.deadlineMs), 24 * 60 * 60 * 1000)
         : null;
@@ -1132,6 +1140,9 @@ const server = http.createServer(async (req, res) => {
       const task = taskById(decodeURIComponent(claimMatch[1]));
       if (!task) throw httpError('görev yok', 404, { reason: 'task-not-found' });
       if (task.status !== 'open') throw httpError('görev açık değil', 409, { reason: 'task-closed' });
+      if (task.deadline_at && now() >= task.deadline_at) {
+        throw httpError('görev deadline aşıldı', 409, { reason: 'deadline' });
+      }
       sql('INSERT INTO brain_claims(id, task_id, principal_id, created_at) VALUES(?, ?, ?, ?)')
         .run(newId('brain'), task.id, principal.id, now());
       emit('brain.claimed', principal.id, { taskId: task.id, name: principal.name });
@@ -1240,6 +1251,9 @@ const server = http.createServer(async (req, res) => {
       const task = taskById(String(body.taskId || ''));
       if (!task) throw httpError('görev yok', 404, { reason: 'task-not-found' });
       if (task.status !== 'open') throw httpError('görev açık değil', 409, { reason: 'task-closed' });
+      if (task.deadline_at && now() >= task.deadline_at) {
+        throw httpError('görev deadline aşıldı', 409, { reason: 'deadline' });
+      }
       const room = getRoom();
       if (!room) throw httpError('oda yok', 409, { reason: 'no-room' });
       const files = normalizeFiles(task, body.files);
@@ -1404,6 +1418,12 @@ const server = http.createServer(async (req, res) => {
       const candidate = candidateById(exec.target_id);
       if (!candidate) throw httpError('aday yok', 404, { reason: 'candidate-not-found' });
       const task = taskById(candidate.task_id);
+      if (task && task.deadline_at && now() >= task.deadline_at) {
+        sql("UPDATE execs SET state = 'cancelled', cancelled_at = ?, updated_at = ? WHERE id = ?").run(now(), now(), exec.id);
+        rejectCandidate(candidate, 'deadline');
+        sendJson(res, 409, { error: 'görev deadline aşıldı', reason: 'deadline' });
+        return;
+      }
       if (!task || task.status !== 'open' || candidate.status !== 'submitted') {
         rejectCandidate(candidate, 'already_decided');
         sendJson(res, 409, { error: 'aday zaten kapandı', reason: 'already_decided' });

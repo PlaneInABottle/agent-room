@@ -114,6 +114,22 @@ async function main() {
     if (badCmd.status !== 400 || badCmd.body.reason !== 'test-cmd-path') {
       throw new Error('olmayan test dosyası kabul edildi: ' + badCmd.status + ' ' + JSON.stringify(badCmd.body));
     }
+    const proto = expect(await api('POST', '/api/tasks', {
+      type: 'deterministic', title: 'test yolu korumasi', spec: { note: 'p' },
+      testCmd: 'node lib/objects.mjs', writes: ['lib/', 'src/'],
+    }, tokens.owner), 201, 'gorev').task;
+    const bypass = await candidate(proto.id, { 'lib/./objects.mjs': 'process.exit(0);' });
+    if (bypass.status !== 422 || bypass.body.reason !== 'path-invalid') {
+      throw new Error('kanonik olmayan yol kabul edildi: ' + bypass.status + ' ' + JSON.stringify(bypass.body));
+    }
+    const configTask = expect(await api('POST', '/api/tasks', {
+      type: 'deterministic', title: 'test config korumasi', spec: { note: 'c' },
+      testCmd: 'node --test', writes: ['src/', 'Makefile'],
+    }, tokens.owner), 201, 'gorev').task;
+    const configBypass = await candidate(configTask.id, { 'Makefile': 'test:\n\ttrue' });
+    if (configBypass.status !== 422 || configBypass.body.reason !== 'protected-path') {
+      throw new Error('Makefile adayı kabul edildi: ' + configBypass.status + ' ' + JSON.stringify(configBypass.body));
+    }
     const good = expect(await candidate(t.id, { 'src/a.txt': 'merhaba' }), 201, 'aday');
     const merged = await runGate(true);
     if (!merged || merged.merged !== true) throw new Error('merge olmadı: ' + JSON.stringify(merged));

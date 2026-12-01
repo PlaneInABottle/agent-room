@@ -126,8 +126,10 @@ Somut akış:
 
 1. **Görev açılır.** `test_cmd` (varsayılan `node --test`) ve `writes[]` (varsayılan
    `objects/`, `reports/`) verilebilir. Kabul testi görev tanımının parçasıdır; aday onu
-   değiştiremez (I5). `test/`, `tests/`, `scripts/`, `package.json` ve `.github/` her
-   durumda korumalıdır.
+   değiştiremez (I5). `test/`, `tests/`, `scripts/`, `.github/`, `package.json`, lockfile'lar,
+   `Makefile` ve test config'leri (`jest/vitest/pytest/tsconfig` vb.) her durumda korumalıdır.
+   Aday yolu kanonik olmalıdır: `./`, `//`, `..` reddedilir; `testCmd`'nin işaret ettiği dosya
+   aday tarafından yazılamaz.
 2. **Ajan beyan eder.** `POST /api/tasks/:id/claim` niyet kaydıdır (`brain_claims`); görev
    durumunu değiştirmez. Yürütme lease'i runner'dadır: claim `fence` üretir, lease 30 sn
    (yenilenebilir), exec'in **mutlak deadline**'ı vardır (varsayılan 30 dk). Heartbeat

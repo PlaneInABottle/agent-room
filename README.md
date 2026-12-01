@@ -102,7 +102,7 @@ oluştururken `human_id` ve `model_family` verir; bunlar principal'a ve oylara t
 brain  --POST /api/tasks/:id/claim-->  niyet kaydı (yürütmez)
 brain  --POST /api/candidates------->  aday (dosya seti + base_sha); aynı göreve N aday normaldir
 runner --POST /api/exec/claim------>  doğrulama lease'i (fence)
-runner  -- git archive + testCmd --->  hızlı ön kontrol (bare repoda worktree açmaz)
+runner  -- git archive + testCmd --->  hızlı ön kontrol (async; heartbeat sürer, worktree açmaz)
 runner --POST /api/exec/submit----->  sonuç; runner çıktısı YAYINLANMAZ
 hub     -- Gate (main + aday)------>  manifest + testler sıfırdan üretilir
 hub     -- tek merger ------------->  commit + git merge --ff-only + push
@@ -337,7 +337,8 @@ Sahne: 8×8 zemin, kutular/küreler/koniler; sürükle-döndür, tekerlek-yakın
 ## v7 — ürün mekanikleri (`demo-v7.mjs`, 7/7)
 
 1. Generic repo: görev `writes:['src/']` ile açılır; `objects/` adayı 422 alır, `src/` merge olur;
-   `testCmd` mevcut olmayan bir dosyayı gösterirse görev 400 `test-cmd-path` alır;
+   `testCmd` mevcut olmayan bir dosyayı gösterirse görev 400 `test-cmd-path` alır; `./`/`//` içeren
+   aday yolu 422 `path-invalid`, `Makefile`/test config dosyası 422 `protected-path` alır;
    `builds` satırı `tree_sha = merge sha`, `exit_code = 0`, `log_digest` 64 hex.
 2. `testCmd: 'node -e process.exit(1)'` gerçekten koşar: merge yok, aday `rejected`, build `failed`.
 3. Görev iptali: görev `cancelled`, canlı exec'ler kapanır, sonraki aday 409.
