@@ -337,12 +337,13 @@ Sahne: 8×8 zemin, kutular/küreler/koniler; sürükle-döndür, tekerlek-yakın
 ## v7 — ürün mekanikleri (`demo-v7.mjs`, 7/7)
 
 1. Generic repo: görev `writes:['src/']` ile açılır; `objects/` adayı 422 alır, `src/` merge olur;
+   `testCmd` mevcut olmayan bir dosyayı gösterirse görev 400 `test-cmd-path` alır;
    `builds` satırı `tree_sha = merge sha`, `exit_code = 0`, `log_digest` 64 hex.
 2. `testCmd: 'node -e process.exit(1)'` gerçekten koşar: merge yok, aday `rejected`, build `failed`.
 3. Görev iptali: görev `cancelled`, canlı exec'ler kapanır, sonraki aday 409.
 4. Merge edilmiş iş iptal edilemez: 409 `use-revert`.
 5. Exec mutlak deadline: heartbeat `{phase,step,lastLine}` ilerlemeyi panoya taşır; deadline sonrası
-   heartbeat 409 `deadline`.
+   heartbeat **ve submit** 409 `deadline` (geç gelen sonuç merge edilmez).
 6. Merge geri alma: yeni commit main'i ilerletir, görev `reverted`, karar `supersedes` +
    `reversal_json` taşır; ikinci geri alma 409 `not-merged`.
 7. Görev deadline'ı: süre dolunca görev `failed`, aday `rejected`, canlı exec `cancelled`,
@@ -433,6 +434,10 @@ docs/audit/            v6.2 mimarisi ve denetim kaydı (tarih, normatif değil)
 
 - **İzolasyon yok:** Docker sandbox bu makinede yok; runner işi geçici dizinde aynı kullanıcıyla
   çalıştırır. Gate de aynı host'tadır. Ağ/kernel izolasyonu, cap-drop, read-only root yoktur.
+- **Sahne reposunda eski merge revert'i:** her sahne merge'i `scene.json` üretir; en son merge dışındaki
+  bir merge'i geri almak `scene.json` çakışmasıyla 409 dönebilir. Generic repolarda revert temiz çalışır.
+- **Crash penceresi:** Gate push ile `builds` satırı arasında hub ölürse main ilerlemiş ama satır
+  yazılmamış olabilir; retry `path-exists` görür. Tek yazarlı normal akışta gözlenmez.
 - **Gate hub sürecinde çalışır:** `gateAndMerge` hub sürecinde `git worktree` + `testCmd` koşar.
   v7 hedefi build'i ayrı süreç/sandbox'a taşımak; taşınana kadar bu bilinen bir sapmadır.
 - **Sidecar/egress yok:** M1'de secret ve dış ağ yoktur; sidecar yalnız tasarım notudur.

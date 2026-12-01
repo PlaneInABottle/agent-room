@@ -107,6 +107,13 @@ async function main() {
     if (bad.status !== 422 || bad.body.reason !== 'path-not-allowed') {
       throw new Error('dış yol kabul edildi: ' + bad.status + ' ' + JSON.stringify(bad.body));
     }
+    const badCmd = await api('POST', '/api/tasks', {
+      type: 'deterministic', title: 'olmayan test dosyasi', spec: { note: 'x' },
+      testCmd: 'node src/verify.mjs', writes: ['src/'],
+    }, tokens.owner);
+    if (badCmd.status !== 400 || badCmd.body.reason !== 'test-cmd-path') {
+      throw new Error('olmayan test dosyası kabul edildi: ' + badCmd.status + ' ' + JSON.stringify(badCmd.body));
+    }
     const good = expect(await candidate(t.id, { 'src/a.txt': 'merhaba' }), 201, 'aday');
     const merged = await runGate(true);
     if (!merged || merged.merged !== true) throw new Error('merge olmadı: ' + JSON.stringify(merged));
@@ -181,7 +188,20 @@ async function main() {
     if (late.status !== 409 || late.body.reason !== 'deadline') {
       throw new Error('deadline sonrası HB kabul: ' + late.status + ' ' + JSON.stringify(late.body));
     }
-    return 'progress=test, deadline sonrası 409';
+    const t2 = expect(await api('POST', '/api/tasks', {
+      type: 'deterministic', title: 'submit deadline testi', spec: { note: 'x' },
+      testCmd: 'node --test', writes: ['src/'],
+    }, tokens.owner), 201, 'gorev').task;
+    expect(await candidate(t2.id, { 'src/s.txt': 's' }), 201, 'aday');
+    const exec2 = expect(await api('POST', '/api/exec/claim', {}, tokens.runner), 200, 'claim').exec;
+    await sleep(1500);
+    const lateSubmit = await api('POST', '/api/exec/submit', {
+      execId: exec2.id, fence: exec2.fence, result: { passed: true },
+    }, tokens.runner);
+    if (lateSubmit.status !== 409 || lateSubmit.body.reason !== 'deadline') {
+      throw new Error('deadline sonrası submit kabul: ' + lateSubmit.status + ' ' + JSON.stringify(lateSubmit.body));
+    }
+    return 'progress=test, HB 409, submit 409 deadline';
   });
 
   await step(6, 'Merge geri alma: yeni commit, geçmiş korunur, ikinci geri alma 409', async () => {

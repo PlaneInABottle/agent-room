@@ -15,7 +15,7 @@ import { PALETTE, KINDS, RUBRIC, validateObject } from './lib/m1/scene.js';
 import { createMilestones } from './lib/m1/milestones.js';
 import {
   initRoomRepo, recoverRepo, gateAndMerge, revertCommit, sceneManifest, repoInfo, objectPaths, hasSha,
-  isProtectedPath,
+  isProtectedPath, testCmdPaths, pathExistsAt,
 } from './lib/m1/repo.js';
 import { TOOLS, callTool } from './lib/mcp/tools.js';
 import { gitTokenFromRequest, wantsReceivePack, isUnsafeRepoPath, serveGitHttp, updateServerInfo } from './lib/m1/git-http.js';
@@ -475,7 +475,7 @@ function normalizeFiles(task, files) {
     if (!/^[a-z0-9][a-z0-9._/-]{0,120}$/i.test(file) || file.includes('..')) {
       throw httpError('geçersiz yol: ' + file, 422, { reason: 'path-invalid' });
     }
-    if (isProtectedPath(file)) {
+    if (isProtectedPath(file) || testCmdPaths(testCmdOf(task)).includes(file)) {
       throw httpError('korunan yol değiştirilemez: ' + file, 422, { reason: 'protected-path' });
     }
     const allowed = writesOf(task);
@@ -511,7 +511,9 @@ function normalizeFiles(task, files) {
   const spec = parseJson(task.spec_json, {});
   // Sahne şeması yalnız objects/ veya reports/ hedefleyen görevlerde uygulanır.
   // Genel repo görevleri kendi testCmd + writes[] kurallarıyla çalışır.
-  const sceneTask = writesOf(task).some((p) => p.startsWith('objects/') || p.startsWith('reports/'));
+  // 'objects' ve 'objects/' aynı sayılır; aksi halde şema denetimi atlanabilir (M6).
+  // Yalnız objects/ hedefi sahne görevidir; reports/ tek başına sahne değildir.
+  const sceneTask = writesOf(task).some((p) => p.replace(/\/$/, '') === 'objects');
   if (!sceneTask) return out;
   const expected = task.type === 'deterministic' ? 1 : Number(spec.count);
   if (paths.length !== expected) {
@@ -1100,6 +1102,11 @@ const server = http.createServer(async (req, res) => {
       if (!testCmd || /[;&|>`$]/.test(testCmd)) {
         throw httpError('testCmd basit komut olmalı (kabuk operatörü yok)', 400, { reason: 'test-cmd-invalid' });
       }
+      for (const rel of testCmdPaths(testCmd)) {
+        if (!pathExistsAt(repoOf(room), repoCache.mainSha, rel)) {
+          throw httpError('testCmd mevcut bir dosyayı göstermeli: ' + rel, 400, { reason: 'test-cmd-path' });
+        }
+      }
       const writes = Array.isArray(body.writes) && body.writes.length
         ? body.writes.map((w) => String(w)).filter((w) => /^[a-z0-9][a-z0-9._/-]*$/i.test(w) && !w.includes('..')).slice(0, 20)
         : ['objects/', 'reports/'];
@@ -1374,6 +1381,13 @@ const server = http.createServer(async (req, res) => {
       if (exec.lease_expires_at <= now()) {
         expireExec(exec);
         sendJson(res, 409, { error: 'lease süresi doldu', reason: 'lease-expired' });
+        return;
+      }
+      if (exec.deadline_at && now() > exec.deadline_at) {
+        expireExec(exec);
+        const late = candidateById(exec.target_id);
+        if (late && late.status === 'submitted') rejectCandidate(late, 'deadline');
+        sendJson(res, 409, { error: 'exec deadline aşıldı', reason: 'deadline' });
         return;
       }
       const result = normalizeResult(body.result);

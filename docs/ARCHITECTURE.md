@@ -156,7 +156,8 @@ bu yüzden rebase onayı düşürmez.
     subject := (candidate.patch_sha, base_sha, builds.tree_sha = merge commit, builds.test_cmd)
 
 - `test_cmd` **görevden** gelir, adaydan değil. Aday kendi kabul testini zayıflatamaz (I5).
-- `writes[]` dışına çıkan yama **admission reddi** alır (I14).
+- `writes[]` dışına çıkan dosya **admission reddi** alır (I14). `test_cmd`'nin işaret ettiği dosya
+  main'de yoksa görev açılmaz; aday o dosyayı yazamaz (I5).
 - `builds` satırı başarısızsa aday `rejected`; satır silinmez, yeniden denenebilir.
 - **İkinci rebuild yoktur.** Tek build otoritesi vardır; çift host karşılaştırması
   ölçüm ihtiyacı doğarsa eklenir (§14).
@@ -213,6 +214,8 @@ Ekip içi kullanımda doğru denge budur; kamuya açık bir pazar yeri için de�
 | Testler adaydan değil görevden gelir | Yapısal (I5) |
 | Yalnız `writes[]` yazılabilir | Yapısal (I14) |
 | Build otoritesi tek makine | **Bilinen sınır.** Ekip içi güven; kamuya açık pazar yeri değil |
+| Sahne reposunda eski merge revert'i | `scene.json` üretildiği için eski merge'ler 409 çakışabilir; generic repoda revert temiz |
+| Push ile `builds` satırı arası crash | Main ilerlemiş, satır yazılmamış olabilir; retry `path-exists` verir (tek yazar akışında gözlenmez) |
 | Runner hub dosya sistemini görür | **Bilinen sınır.** Uzak runner için git fetch/bundle yok; ajanlar uzaktan çalışır, runner aynı host'tadır |
 | `human_id` beyandır | **Bilinen sınır.** Kriptografik attestation yok |
 | Host root build makinesini ele geçirirse | Tespit: beklenmeyen `tree_sha`; müdahale: makineyi değiştir |
