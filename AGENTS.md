@@ -35,9 +35,12 @@ npm test                # beşini sırayla çalıştırır
   `vitrin.js` — `keepAliveTimeout = 65_000` ister: Node'un 5 sn varsayılanıyla proxy ölü sokete
   istek yazıp **502 "Upstream write failed"** veya havuzda asılı istek üretiyor (ikisi de
   gözlemlendi; her iki sunucuda düzeltildi). Yeni bir sunucu eklersen aynı satırı ekle.
-- **Gömülü tarayıcı bu makinede WebGL bağlamı açamıyor** (ANGLE/Mesa/Vulkan; taze sekmede de
-  "A WebGL context could not be created"). Vitrinin piksel kanıtı yazılım GL'li (SwiftShader)
-  headless Chromium ile alınır; gömülü tarayıcı yalnız DOM/ağ kanıtında kullanılır.
+- **Desktop gömülü tarayıcı penceresi bu makinede WebGL bağlamı açamadı** (ANGLE/Mesa/Vulkan;
+  taze sekmede de "A WebGL context could not be created") — ama bu yüzey-bazlı bir gerçek:
+  `agent-browser` headless Chromium aynı sayfada WebGL açtı (SwiftShader). Piksel kanıtı
+  headless Chromium'da `--use-gl=angle --use-angle=swiftshader` ile alınır
+  (`/tmp/opencode/visual-verify/proof.mjs`); WebGL'siz fallback hata yolunu test etmek için
+  `--disable-webgl --disable-webgl2 --disable-3d-apis --disable-software-rasterizer` kullanılır.
 - **Görsel yüzey kabulü kod testiyle verilmez.** Demolar vitrin verisini Node `fetch` ile
   doğrular — bu veri kanıtıdır, piksel kanıtı değildir. Render/animasyon iddiası gerçek
   tarayıcı karesiyle (kare hash-diff) doğrulanmadan "tamam" denmez.
