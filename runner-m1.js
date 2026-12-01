@@ -26,7 +26,7 @@ const args = parseArgs(process.argv.slice(2));
 const id = typeof args.id === 'string' ? args.id : 'runner-' + Math.random().toString(36).slice(2, 7);
 const hub = String(args.hub || process.env.HUB_URL || 'http://localhost:8787').replace(/\/+$/, '');
 const token = typeof args.token === 'string' ? args.token : process.env.RUNNER_TOKEN || '';
-const heartbeatMs = Number(process.env.HEARTBEAT_MS || 1500);
+let heartbeatMs = Number(process.env.HEARTBEAT_MS || 1500);
 
 if (!token) {
   console.error('[' + id + '] RUNNER_TOKEN veya --token gerekli (POST /api/runners ile alınır)');
@@ -171,17 +171,29 @@ async function verify(job) {
 }
 
 function startHeartbeat() {
+  if (heartbeatTimer) clearInterval(heartbeatTimer);
   heartbeatTimer = setInterval(async () => {
-    if (!current) return;
+    const active = current;
+    if (!active) return;
     const res = await post('/api/exec/heartbeat', {
-      execId: current.execId, fence: current.fence, progress: current.progress,
+      execId: active.execId, fence: active.fence, progress: active.progress,
     });
     if (res.status === 409) {
       log('lease kaybedildi: ' + (res.body?.reason || res.status));
-      current = null;
+      // Bu arada yeni iş başlamış olabilir; yalnız aynı exec'in durumunu temizle.
+      if (current && current.execId === active.execId) current = null;
     }
   }, heartbeatMs);
   if (heartbeatTimer.unref) heartbeatTimer.unref();
+}
+
+// Hub heartbeat aralığını ilan eder; sert kodlu varsayılanı bırakıp bir kez uyarla.
+function adoptHeartbeat(body) {
+  const raw = body && (body.heartbeatMs ?? body.leaseMs);
+  const next = Number(raw);
+  if (!Number.isFinite(next) || next < 1 || next === heartbeatMs) return;
+  heartbeatMs = next;
+  startHeartbeat();
 }
 
 async function loop() {
@@ -199,12 +211,16 @@ async function loop() {
       continue;
     }
     const job = claim.body;
+    adoptHeartbeat(job);
     current = { execId: job.exec.id, fence: job.exec.fence, progress: { phase: 'fetch', step: 0, startedAt: Date.now() } };
     log('iş alındı: ' + job.task.title + ' (aday ' + job.candidate.id + ', fence ' + job.exec.fence + ')');
 
-    current.progress = { phase: 'verify', step: 1, startedAt: current.progress.startedAt };
+    // Heartbeat 409 (deadline/lease/stale fence) verify sırasında current'ı
+    // temizleyebilir; await sonrası paylaşılan duruma guardsız dokunulmaz.
+    const startedAt = current.progress.startedAt;
+    current.progress = { phase: 'verify', step: 1, startedAt };
     const result = await verify(job);
-    current.progress = { phase: 'submit', step: 2, startedAt: current.progress.startedAt };
+    if (current) current.progress = { phase: 'submit', step: 2, startedAt };
     const submit = await post('/api/exec/submit', {
       execId: job.exec.id,
       fence: job.exec.fence,

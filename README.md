@@ -8,11 +8,11 @@ v7 ürün mekanikleri: **görev iptali, merge geri alma, exec deadline + ilerlem
 satırı, repo-agnostik `testCmd` + `writes[]`**. Receipt/quorum/kanarya katmanı kaldırıldı;
 tek doğrulama otoritesi Gate build'idir.
 
-- `node demo-m1.mjs` → 8/8 PASS
+- `node demo-m1.mjs` → 9/9 PASS
 - `node demo-m1_5.mjs` → 10/10 PASS
 - `node demo-mcp-http.mjs` → 10/10 PASS
 - `node demo-git-http.mjs` → 8/8 PASS
-- `node demo-v7.mjs` → 7/7 PASS
+- `node demo-v7.mjs` → 8/8 PASS
 
 Mimari: `docs/ARCHITECTURE.md` (v7, tek kanonik dosya). Eski sürümler ve denetim kaydı:
 `docs/audit/` (normatif değil).
@@ -65,7 +65,7 @@ merge edilmiş iş `POST /api/tasks/:id/revert` ile yeni bir commit olarak geri 
 Tek komutla uçtan uca kabul senaryosu (hub + vitrin + 2 runner + MCP + 3 kullanıcı):
 
 ```bash
-node demo-m1.mjs          # PASS 8/8, exit 0
+node demo-m1.mjs          # PASS 9/9, exit 0
 node demo-m1.mjs --keep   # veri dizinini korur (inceleme için)
 ```
 
@@ -116,7 +116,9 @@ hub     -- tek merger ------------->  commit + git merge --ff-only + push
   kabul epoch'u alır; geç gelen kabul `409 already_decided` olur ve diğer adaylar reddedilir.
 - **Gate otoritedir:** `scene.json` yalnız Gate/merger tarafından `objects/*.json`'dan üretilir;
   aday `scene.json` yazamaz. Runner'ın ürettiği hiçbir çıktı doğrudan yayınlanmaz.
-- **Lease:** `lease_expires_at` UTC wall clock (epoch ms) olarak SQLite'ta tutulur. Hub açılışında
+- **Lease:** `lease_expires_at` UTC wall clock (epoch ms) olarak SQLite'ta tutulur. Runner,
+  hub'ın claim yanıtındaki `heartbeatMs`'i benimser; 409 (deadline/lease/stale fence) verify
+  sürerken gelse bile süreç yaşar ve sonraki işi alır. Hub açılışında
   `now + 2*TTL` üstündeki lease `now + TTL`'e kısılır, geçmiştekiler expired sayılır.
 - **Secret yok:** M1'de secret/egress yoktur. Sidecar tasarımı yalnız L7 allowlist tünelidir; secret
   ekleme hub tarafındaki egress proxy'nin işidir (bu dilimde uygulanmadı).
@@ -148,14 +150,22 @@ test/objects.test.js  test/scene.test.js  objects/  reports/  scene.json
 Aday dosyaları görevin `writes[]` listesiyle sınırlıdır (varsayılan `objects/`, `reports/`).
 Merge akışı: güncel `main` üzerinde geçici worktree → aday dosyaları → varsa
 `node scripts/build-scene.mjs` → görevin `testCmd`'si → commit → `git merge --ff-only` →
-`git push origin main`. Tek kuyruk, tek merger; main'e force push yoktur.
+`git push origin main`. Tek kuyruk, tek merger; main'e force push yoktur. Commit yalnız aday
+dosyaları + üretilen `scene.json` ile atılır; kabul testinin worktree'ye yazdığı dosyalar main'e
+girmez.
 
 Her deneme `builds` tablosuna yazılır: `base_sha`, `tree_sha`, `test_cmd`, `exit_code`,
-`log_digest`, `duration_ms`, `host`, `state`. Merge edilen `tree_sha`, test edilen commit'in
-ta kendisidir (I4). Gate başarısızsa satır silinmez; yeni deneme yeni satır ekler.
+`log_digest`, `duration_ms`, `host`, `patch_sha`, `state`. Satır Gate'ten **önce**
+`building` olarak eklenir, Gate sonucu aynı satırı `passed`/`failed` yapar; hub Gate/push
+arasında ölürse satır `building` görünür kalır ve satırsız merge oluşmaz. `patch_sha` adayın
+onaylanan yamasını bağlar. Merge edilen `tree_sha`, test edilen commit'in ta kendisidir (I4).
+Gate başarısızsa satır silinmez; yeni deneme yeni satır ekler.
 
 Geri alma: `POST /api/tasks/:id/revert` merge commit'ini ters çevirir, geçmişi yeniden yazmaz;
-`decisions` satırı `supersedes = <merge sha>` ve `reversal_json` taşır.
+`decisions` satırı `supersedes = <merge sha>` ve `reversal_json` taşır. Sahne reposunda her
+merge `scene.json`'u yeniden ürettiği için eski bir merge'in geri alınması `scene.json`'da
+çakışır; çakışma yalnız `scene.json` ise dosya korunur, `build-scene` güncel objelerden yeniden
+koşar ve commit atılır. Başka bir yol çakışırsa revert iptal edilir (409 `revert-conflict`).
 
 ### Git erişimi
 
@@ -191,7 +201,7 @@ de `info/refs` üzerinden okuyabilir.
 | POST | `/api/exec/:id/cancel` | runner sahibi/owner; koşan işi durdurur |
 | POST | `/api/tasks/:id/claim` | beyan niyeti (contributor+) |
 | POST | `/api/candidates` | `{taskId, files, baseSha, brain}` (contributor+) |
-| POST | `/api/runners` | `{runnerId}` → runner token (viewer hariç) |
+| POST | `/api/runners` | `{runnerId}` → runner token (viewer hariç); aynı kimliği yalnız owner yeniden kaydeder, başka principal 409 `runner-taken` |
 | POST | `/api/exec/claim` | runner token; 204 = iş yok |
 | POST | `/api/exec/heartbeat` | `{execId, fence, progress?}`; deadline aşıldıysa 409 |
 | POST | `/api/exec/submit` | `{execId, fence, result}`; eski fence → 409 `stale-fence` |
@@ -333,13 +343,18 @@ Sahne: 8×8 zemin, kutular/küreler/koniler; sürükle-döndür, tekerlek-yakın
    `UPDATE`/`DELETE` trigger'ları events ve decisions için reddeder; owner token'ı hâlâ geçerlidir.
 8. Vitrin `/scene.json` 10 obje döner (repo ile eşit), CSP dört direktifi içerir, three.js vendor
    servis edilir, vitrin portu hub'dan farklıdır.
+9. En yeni olmayan bir sahne merge'i geri alınır: `scene.json` çakışması `build-scene` ile
+   çözülür, main ilerler, görev `reverted` olur ve sahne obje sayısı tam 1 azalır; aynı görevin
+   ikinci geri alınması 409 `not-merged` döner.
 
-## v7 — ürün mekanikleri (`demo-v7.mjs`, 7/7)
+## v7 — ürün mekanikleri (`demo-v7.mjs`, 8/8)
 
 1. Generic repo: görev `writes:['src/']` ile açılır; `objects/` adayı 422 alır, `src/` merge olur;
    `testCmd` mevcut olmayan bir dosyayı gösterirse görev 400 `test-cmd-path` alır; `./`/`//` içeren
    aday yolu 422 `path-invalid`, `Makefile`/test config dosyası 422 `protected-path` alır;
-   `builds` satırı `tree_sha = merge sha`, `exit_code = 0`, `log_digest` 64 hex.
+   `builds` satırı `tree_sha = merge sha`, `exit_code = 0`, `log_digest` 64 hex ve `patchSha`
+   adayın `patchSha`'sına eşittir. Kabul testinin worktree'ye yazdığı dosya commit'e girmez;
+   başka principal aynı `runnerId`'yi yeniden kaydedemez (409 `runner-taken`).
 2. `testCmd: 'node -e process.exit(1)'` gerçekten koşar: merge yok, aday `rejected`, build `failed`.
 3. Görev iptali: görev `cancelled`, canlı exec'ler kapanır, sonraki aday 409.
 4. Merge edilmiş iş iptal edilemez: 409 `use-revert`.
@@ -349,11 +364,14 @@ Sahne: 8×8 zemin, kutular/küreler/koniler; sürükle-döndür, tekerlek-yakın
    `reversal_json` taşır; ikinci geri alma 409 `not-merged`.
 7. Görev deadline'ı: süre dolunca görev `failed`, aday `rejected`, canlı exec `cancelled`,
    `task.failed` olayı + `fail` kararı yazılır; kapalı görev tekrar iptal edilemez (409).
+8. Gerçek `runner-m1.js`: `testCmd` görev deadline'ını aşarken verify ortasında heartbeat 409
+   (`stale-fence`) alır; runner ölmez, sonraki görevi alıp merge eder (eski kod burada
+   `TypeError` ile çıkıyordu).
 
 ## M1.5 — Milestone yönetişimi
 
 `milestones` kimlik, `milestone_versions` değişmez içeriktir. Akış: öneri → oy → ratify → supersede.
-`node demo-m1_5.mjs` → 10/10 PASS; M1 (`demo-m1.mjs` 8/8) değişmez.
+`node demo-m1_5.mjs` → 10/10 PASS; M1 (`demo-m1.mjs` 9/9) değişmez.
 
 ```bash
 node demo-m1_5.mjs          # PASS 10/10, exit 0
@@ -435,10 +453,12 @@ docs/audit/            v6.2 mimarisi ve denetim kaydı (tarih, normatif değil)
 
 - **İzolasyon yok:** Docker sandbox bu makinede yok; runner işi geçici dizinde aynı kullanıcıyla
   çalıştırır. Gate de aynı host'tadır. Ağ/kernel izolasyonu, cap-drop, read-only root yoktur.
-- **Sahne reposunda eski merge revert'i:** her sahne merge'i `scene.json` üretir; en son merge dışındaki
-  bir merge'i geri almak `scene.json` çakışmasıyla 409 dönebilir. Generic repolarda revert temiz çalışır.
-- **Crash penceresi:** Gate push ile `builds` satırı arasında hub ölürse main ilerlemiş ama satır
-  yazılmamış olabilir; retry `path-exists` görür. Tek yazarlı normal akışta gözlenmez.
+- **Sahne revert'i build gerektirir:** eski bir sahne merge'i geri alınırken `scene.json` çakışması
+  `scripts/build-scene.mjs` ile çözülür; build script'i olmayan repolarda çakışma 409
+  `revert-conflict` döner. Build'in kendisi Gate'teki gibi hub sürecinde koşar.
+- **Crash penceresi:** `builds` satırı Gate'ten önce `building` olarak yazılır; hub Gate/push
+  sırasında ölürse satır `building` görünür kalır (satırsız merge yok) ve retry `path-exists`
+  görebilir. Tek yazarlı normal akışta gözlenmez.
 - **Gate hub sürecinde çalışır:** `gateAndMerge` hub sürecinde `git worktree` + `testCmd` koşar.
   v7 hedefi build'i ayrı süreç/sandbox'a taşımak; taşınana kadar bu bilinen bir sapmadır.
 - **Sidecar/egress yok:** M1'de secret ve dış ağ yoktur; sidecar yalnız tasarım notudur.

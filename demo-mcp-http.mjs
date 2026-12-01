@@ -133,6 +133,7 @@ async function main() {
   // 8 KB sınırını aşacak kadar büyük bir spec ki kırpma bayrağı gerçekten tetiklensin.
   const bigTask = expect(await api('POST', '/api/tasks', {
     type: 'deterministic', title: 'buyuk spec gorevi', spec: { note: 'x'.repeat(12000) },
+    testCmd: 'node --test', writes: ['src/'],
   }, owner), 201, 'gorev').task;
 
   await step('tools/call state_get <= 8192 bayt ve truncated', async () => {

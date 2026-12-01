@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // v7 ürün mekanikleri: generic repo (testCmd + writes[]), görev iptali,
 // exec mutlak deadline, ilerleme görünürlüğü.
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const TOTAL = 7;
+const TOTAL = 8;
 let passed = 0;
 const children = [];
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-room-v7-'));
@@ -70,14 +70,15 @@ async function step(n, title, fn) {
 }
 
 async function main() {
-  hub = spawnHub({ MAX_EXEC_MS: '1200' });
+  hub = spawnHub({ MAX_EXEC_MS: '1200', HEARTBEAT_MS: '250' });
   const inv = await waitFor(hub, /BOOTSTRAP_INVITE (\S+)/);
   const ready = await waitFor(hub, /HUB_READY (\d+)/);
   base = 'http://127.0.0.1:' + ready[1];
 
   const login = expect(await api('POST', '/api/auth/login', { invite: inv[1], name: 'Deniz' }), 200, 'login');
   tokens.owner = login.token;
-  expect(await api('POST', '/api/rooms', { name: 'v7 Odası' }, tokens.owner), 201, 'oda');
+  const room = expect(await api('POST', '/api/rooms', { name: 'v7 Odası' }, tokens.owner), 201, 'oda');
+  const bare = room.repo.bare;
   const runner = expect(await api('POST', '/api/runners', { runnerId: 'r1' }, tokens.owner), 201, 'runner');
   tokens.runner = runner.token;
 
@@ -143,7 +144,35 @@ async function main() {
     if (build.exitCode !== 0) throw new Error('build exitCode 0 değil');
     if (!build.logDigest || build.logDigest.length !== 64) throw new Error('logDigest yok');
     if (build.testCmd !== 'node --test') throw new Error('build testCmd yanlış');
-    return 'src/ kabul, objects/ 422, merge ok, build treeSha=merge, exit 0';
+    if (build.patchSha !== cand.patchSha) throw new Error('build patchSha adayın patchSha\'sına eşit değil');
+
+    // Kabul testi worktree'ye yazsa bile commit'e yalnız aday yolları + scene.json girer.
+    const strayTask = expect(await api('POST', '/api/tasks', {
+      type: 'deterministic', title: 'test cikti sizmasi', spec: { note: 's' },
+      testCmd: "node -e require('fs').writeFileSync('stray.txt','x')", writes: ['src/'],
+    }, tokens.owner), 201, 'gorev').task;
+    expect(await candidate(strayTask.id, { 'src/stray.txt': 'x' }), 201, 'aday');
+    const strayMerge = await runGate(true);
+    if (!strayMerge || strayMerge.merged !== true) throw new Error('stray görev merge olmadı: ' + JSON.stringify(strayMerge));
+    execFileSync('git', ['-C', bare, 'cat-file', '-e', 'main:src/stray.txt']);
+    let polluted = false;
+    try {
+      execFileSync('git', ['-C', bare, 'cat-file', '-e', 'main:stray.txt'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      polluted = true;
+    } catch {}
+    if (polluted) throw new Error('kabul testi dosyası main e sızdı');
+
+    // Başka principal aynı runnerId'yi devralamaz; yeniden kayıt yalnız owner'a açık.
+    const invite = expect(await api('POST', '/api/invites', {
+      role: 'contributor', human_id: 'human-baska', model_family: 'family-z',
+    }, tokens.owner), 201, 'davet');
+    const other = expect(await api('POST', '/api/auth/login', { invite: invite.code, name: 'Baska' }), 200, 'login');
+    const steal = await api('POST', '/api/runners', { runnerId: 'r1' }, other.token);
+    if (steal.status !== 409 || steal.body.reason !== 'runner-taken') {
+      throw new Error('runner devralındı: ' + steal.status + ' ' + JSON.stringify(steal.body));
+    }
+
+    return 'src/ kabul, objects/ 422, merge ok, build treeSha=merge+patchSha, sızıntı yok, runner-taken 409';
   });
 
   await step(2, 'testCmd görevden gelir ve gerçekten koşar', async () => {
@@ -167,6 +196,7 @@ async function main() {
   await step(3, 'Görev iptali: açık iş durur, sonraki aday 409', async () => {
     const t = expect(await api('POST', '/api/tasks', {
       type: 'deterministic', title: 'iptal edilecek', spec: { note: 'z' },
+      testCmd: 'node --test', writes: ['src/'],
     }, tokens.owner), 201, 'gorev').task;
     const cancelled = expect(await api('POST', '/api/tasks/' + t.id + '/cancel', { rationale: 'gerek yok' }, tokens.owner), 200, 'iptal');
     if (cancelled.task.status !== 'cancelled') throw new Error('iptal olmadı: ' + cancelled.task.status);
@@ -274,6 +304,66 @@ async function main() {
       throw new Error('kapalı görev iptal edilebildi: ' + again.status);
     }
     return 'deadline → failed, aday rejected, exec kapandı, karar + olay, ikinci iptal 409';
+  });
+
+  await step(8, 'Runner verify ortasında 409 alsa da ölmez, sonraki işi alır', async () => {
+    const runner = expect(await api('POST', '/api/runners', { runnerId: 'runner-deadline' }, tokens.owner), 201, 'runner');
+    const child = spawn(process.execPath, ['runner-m1.js', '--id', 'runner-deadline', '--hub', base, '--token', runner.token], {
+      cwd: here,
+      env: { ...process.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.log = '';
+    child.stdout.on('data', (c) => { child.log += c; });
+    child.stderr.on('data', (c) => { child.log += c; });
+    children.push(child);
+    await waitFor(child, /hazır/, 15000);
+
+    // Önceki adımlardan kalan açık adayları boşalt; yarış olmasın.
+    let drained = false;
+    for (let i = 0; i < 200; i += 1) {
+      const st = expect(await api('GET', '/api/state', undefined, tokens.owner), 200, 'state');
+      if (st.candidates.every((c) => c.status !== 'submitted')) { drained = true; break; }
+      await sleep(100);
+    }
+    if (!drained) throw new Error('runner kuyruğu boşaltamadı:\n' + child.log.slice(-800));
+    if (child.exitCode !== null) throw new Error('runner erken öldü: exit ' + child.exitCode + '\n' + child.log.slice(-800));
+
+    // testCmd (sleep 2) görev deadline'ını aşar; heartbeat 250 ms ile verify
+    // ortasında 409 alınır ve eski kod current.progress'te çökerdi.
+    const slow = expect(await api('POST', '/api/tasks', {
+      type: 'deterministic', title: 'deadline asan test', spec: { note: 'd' },
+      testCmd: 'sleep 2', writes: ['src/'], deadlineMs: 800,
+    }, tokens.owner), 201, 'gorev').task;
+    expect(await candidate(slow.id, { 'src/deadline.txt': 'x' }), 201, 'aday');
+
+    let failed = false;
+    for (let i = 0; i < 80; i += 1) {
+      await sleep(100);
+      const st = expect(await api('GET', '/api/state', undefined, tokens.owner), 200, 'state');
+      const row = st.tasks.find((x) => x.id === slow.id);
+      if (row && row.status === 'failed') { failed = true; break; }
+    }
+    if (!failed) throw new Error('deadline görevi failed olmadı:\n' + child.log.slice(-800));
+    await sleep(1500);
+    if (child.exitCode !== null) throw new Error('runner 409 sonrası öldü: exit ' + child.exitCode + '\n' + child.log.slice(-1200));
+
+    const follow = expect(await api('POST', '/api/tasks', {
+      type: 'deterministic', title: 'runner devam isi', spec: { note: 'f' },
+      testCmd: 'node --test', writes: ['src/'],
+    }, tokens.owner), 201, 'gorev').task;
+    expect(await candidate(follow.id, { 'src/after.txt': 'y' }), 201, 'aday');
+    let merged = null;
+    for (let i = 0; i < 200; i += 1) {
+      await sleep(100);
+      const st = expect(await api('GET', '/api/state', undefined, tokens.owner), 200, 'state');
+      const row = st.tasks.find((x) => x.id === follow.id);
+      if (row && row.status === 'merged') { merged = row; break; }
+    }
+    if (!merged) throw new Error('runner sonraki işi merge edemedi:\n' + child.log.slice(-1200));
+    if (child.exitCode !== null) throw new Error('runner sonraki işten sonra öldü:\n' + child.log.slice(-1200));
+    child.kill('SIGTERM');
+    return 'deadline 409 verify ortasında, runner yaşadı, sonraki iş merge ' + merged.mergedSha.slice(0, 10);
   });
 
   console.log('');

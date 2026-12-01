@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { verifyEventRows } from './lib/m1/events-chain.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const TOTAL_STEPS = 8;
+const TOTAL_STEPS = 9;
 const HARD_LIMIT_MS = 180000;
 const START = Date.now();
 const KEEP = process.argv.includes('--keep');
@@ -844,6 +844,47 @@ async function main() {
     if (Number(VITRIN_PORT) === hubPort) throw new Error('vitrin ve hub aynı portta');
 
     return '8788 ayrı origin, scene 10 obje = repo 10, three.js ' + Math.round(vendor.length / 1024) + ' KB, CSP tam';
+  });
+
+  await step(9, 'sahne: en yeni olmayan merge geri alınır, scene.json yeniden üretilir', async () => {
+    const before = await getState();
+    const sceneBefore = expectStatus(await api('GET', '/api/repo/scene'), 200, 'scene önce');
+    // mainSha en yeni merge'dir; dışlanınca seçilen hedef eski bir sahne merge'idir.
+    const merged = before.tasks
+      .filter((task) => task.type === 'deterministic' && task.status === 'merged' && task.mergedSha !== before.room.repo.mainSha)
+      .sort((a, b) => a.id.localeCompare(b.id));
+    if (!merged.length) throw new Error('geri alınacak eski merge yok');
+    const target = merged[0];
+    const beforeSha = before.room.repo.mainSha;
+    const beforeCount = sceneBefore.manifest.objects.length;
+    if (beforeCount < 2) throw new Error('sahne obje sayısı ' + beforeCount);
+
+    const reverted = expectStatus(await api('POST', '/api/tasks/' + target.id + '/revert', {
+      rationale: 'eski sahne merge geri alındı; scene.json build ile yeniden üretildi',
+    }, tokens.owner), 200, 'sahne revert');
+    if (!reverted.revertSha || reverted.revertSha === target.mergedSha) throw new Error('revert commit yok');
+
+    const after = await getState();
+    if (after.room.repo.mainSha === beforeSha) throw new Error('main ilerlemedi');
+    if (after.room.repo.mainSha !== reverted.revertSha) throw new Error('main revert commit değil');
+    const task = after.tasks.find((item) => item.id === target.id);
+    if (task.status !== 'reverted') throw new Error('görev ' + task.status);
+
+    const sceneAfter = expectStatus(await api('GET', '/api/repo/scene'), 200, 'scene sonra');
+    if (sceneAfter.manifest.objects.length !== beforeCount - 1) {
+      throw new Error('scene obje ' + sceneAfter.manifest.objects.length + ' ≠ ' + (beforeCount - 1));
+    }
+    if (sceneAfter.objectPaths.length !== beforeCount - 1) {
+      throw new Error('repo obje ' + sceneAfter.objectPaths.length + ' ≠ ' + (beforeCount - 1));
+    }
+    if (sceneAfter.mainSha !== reverted.revertSha) throw new Error('scene sha revert commit değil');
+
+    const again = await api('POST', '/api/tasks/' + target.id + '/revert', { rationale: 'tekrar' }, tokens.owner);
+    if (again.status !== 409 || again.body.reason !== 'not-merged') {
+      throw new Error('ikinci revert HTTP ' + again.status + ' ' + (again.body && again.body.reason));
+    }
+    return 'eski merge ' + target.mergedSha.slice(0, 10) + ' geri alındı, main ' + reverted.revertSha.slice(0, 10) +
+      ', obje ' + beforeCount + '→' + (beforeCount - 1) + ', görev reverted, ikinci 409 not-merged';
   });
 
   console.log('');

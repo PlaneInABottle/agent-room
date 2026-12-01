@@ -29,7 +29,7 @@ const VITRIN_URL = process.env.VITRIN_URL || 'http://localhost:8788';
 const LEASE_MS = Number(process.env.LEASE_MS || 30000);
 const MAX_EXEC_MS = Number(process.env.MAX_EXEC_MS || 30 * 60 * 1000);
 const SESSION_MS = 90 * 60 * 1000;
-const HEARTBEAT_MS = 5000;
+const HEARTBEAT_MS = Number(process.env.HEARTBEAT_MS || 5000);
 const OFFLINE_MS = 12000;
 const TICK_MS = 500;
 const ROLES = ['owner', 'maintainer', 'reviewer', 'contributor', 'viewer'];
@@ -313,6 +313,7 @@ function snapshot(me) {
     logDigest: row.log_digest,
     durationMs: row.duration_ms,
     host: row.host,
+    patchSha: row.patch_sha || null,
     state: row.state,
     at: row.at,
   }));
@@ -703,27 +704,48 @@ function finalizeMerge(task, candidate, gate, actorId) {
   });
 }
 
-// I4: merge edilen ağaç = test edilen ağaç. Bu satır silinmez; her deneme eklenir.
-function recordBuild(task, candidate, gate, state) {
+// I4: merge edilen ağaç = test edilen ağaç. Satır Gate'ten ÖNCE 'building' olarak
+// yazılır; hub Gate/push arasında ölürse satır görünür kalır (satırsız merge yok).
+// Gate dönünce aynı satır sonuçla güncellenir; satır silinmez.
+function startBuild(task, candidate) {
   const id = newId('bld');
   sql('INSERT INTO builds(id, candidate_id, task_id, generation, base_sha, tree_sha, test_cmd, ' +
-    'exit_code, log_digest, duration_ms, host, state, at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    'exit_code, log_digest, duration_ms, host, patch_sha, state, at) ' +
+    'VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(
       id,
       candidate.id,
       task.id,
       Number(candidate.generation) || 0,
-      String(gate.baseSha || candidate.base_sha || ''),
-      gate.sha || null,
-      String(gate.testCmd || testCmdOf(task)),
-      state === 'passed' ? 0 : 1,
-      gate.logDigest || null,
-      Number(gate.durationMs) || null,
-      String(gate.host || process.env.HOSTNAME || '').slice(0, 60),
-      state,
+      String(candidate.base_sha || ''),
+      null,
+      testCmdOf(task),
+      null,
+      null,
+      null,
+      String(process.env.HOSTNAME || '').slice(0, 60),
+      candidate.patch_sha || null,
+      'building',
       now(),
     );
-  return id;
+  return { id, startedAt: Date.now() };
+}
+
+function finishBuild(build, gate) {
+  const durationMs = Number.isFinite(Number(gate.durationMs))
+    ? Number(gate.durationMs)
+    : Date.now() - build.startedAt;
+  sql('UPDATE builds SET base_sha = COALESCE(?, base_sha), tree_sha = ?, exit_code = ?, ' +
+    'log_digest = ?, duration_ms = ?, state = ? WHERE id = ?')
+    .run(
+      gate.baseSha || null,
+      gate.ok ? gate.sha : null,
+      gate.ok ? 0 : 1,
+      gate.logDigest || null,
+      durationMs,
+      gate.ok ? 'passed' : 'failed',
+      build.id,
+    );
 }
 
 function mergeVerified(task, candidate, actorId) {
@@ -734,6 +756,7 @@ function mergeVerified(task, candidate, actorId) {
   }
   const room = getRoom();
   if (!room) return { ok: false, status: 409, reason: 'no-room' };
+  const build = startBuild(task, candidate);
   const gate = gateAndMerge(repoOf(room), {
     candidateId: candidate.id,
     baseSha: candidate.base_sha,
@@ -741,7 +764,8 @@ function mergeVerified(task, candidate, actorId) {
     testCmd: testCmdOf(task),
     allowedPaths: writesOf(task),
   });
-  const buildId = recordBuild(task, candidate, gate, gate.ok ? 'passed' : 'failed');
+  finishBuild(build, gate);
+  const buildId = build.id;
   if (!gate.ok) {
     releaseWinner(task.id);
     rejectCandidate(candidate, 'gate-' + gate.reason, { output: gate.output || '' });
@@ -1114,9 +1138,8 @@ const server = http.createServer(async (req, res) => {
         ? body.writes.map((w) => String(w)).filter((w) => /^[a-z0-9][a-z0-9._/-]*$/i.test(w) && !w.includes('..')).slice(0, 20)
         : ['objects/', 'reports/'];
       if (!writes.length) throw httpError('writes[] geçersiz', 400, { reason: 'writes-invalid' });
-      const explicitWrites = Array.isArray(body.writes) && body.writes.length > 0;
       const coversObjects = writes.some((w) => w.replace(/\/$/, '') === 'objects');
-      if (type === 'deterministic' && explicitWrites && coversObjects && (!String(spec.objectId || '').trim())) {
+      if (type === 'deterministic' && coversObjects && (!String(spec.objectId || '').trim())) {
         throw httpError('objects/ hedefleyen görev spec.objectId ister', 400, { reason: 'spec-invalid' });
       }
       const deadlineMs = Number.isFinite(Number(body.deadlineMs)) && Number(body.deadlineMs) > 0
@@ -1290,6 +1313,11 @@ const server = http.createServer(async (req, res) => {
       const token = hex(24);
       const existing = sql('SELECT * FROM runners WHERE id = ?').get(runnerId);
       if (existing) {
+        // Runner kimliği sahibine bağlıdır; yeniden kayıt (token rotasyonu) yalnız
+        // owner'a açıktır, aksi halde başka principal runner'ın exec'lerini devralır.
+        if (existing.principal_id && existing.principal_id !== principal.id && principal.role !== 'owner') {
+          throw httpError('runner kimliği başka principal tarafından alınmış', 409, { reason: 'runner-taken' });
+        }
         sql('UPDATE runners SET token = ?, principal_id = ?, last_seen = ?, offline = 0 WHERE id = ?')
           .run(token, principal.id, now(), runnerId);
       } else {

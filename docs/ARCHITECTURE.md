@@ -79,7 +79,7 @@ ajan yalnız öneri/sıralama üretir.
           lease_expires_at, deadline_at, progress_json)
 
     builds(id, candidate_id, task_id, generation, base_sha, tree_sha, test_cmd,
-           exit_code, log_digest, duration_ms, host, state, at)
+           exit_code, log_digest, duration_ms, host, patch_sha, state, at)
     reviews(id, candidate_id, judge_principal_id, judge_human_id,
             judge_model_family, scores_json, comment, average, state, created_at,
             UNIQUE(task_id, judge_model_family, judge_principal_id))
@@ -133,13 +133,16 @@ Somut akış:
 2. **Ajan beyan eder.** `POST /api/tasks/:id/claim` niyet kaydıdır (`brain_claims`); görev
    durumunu değiştirmez. Yürütme lease'i runner'dadır: claim `fence` üretir, lease 30 sn
    (yenilenebilir), exec'in **mutlak deadline**'ı vardır (varsayılan 30 dk). Heartbeat
-   `{phase, step, lastLine}` taşır.
+   `{phase, step, lastLine}` taşır; runner hub'ın ilan ettiği `heartbeatMs`'i benimser ve
+   verify sürerken gelen 409'da (deadline/lease/stale fence) süreci öldürmez, sonraki işi alır.
 3. **Ajan üretir.** Repo'yu `base_sha`'da klonlar, yalnız `writes[]` içindeki yolları değiştirir.
    Yerelde testi koşar (hızlı geri bildirim — **otorite değil**).
 4. **Aday gönderilir.** `patch_sha = sha256(kanonik dosya haritası)`. Onay yamaya bağlıdır;
    Gate güncel main'e uyguladığında yeniden onay istemez.
-5. **Verifier derler.** Dosyalar **güncel main'in** geçici worktree'sine yazılır, görevin
-   `test_cmd`'si koşar, sonuç `builds` satırına yazılır.
+5. **Verifier derler.** Dosyalar **güncel main'in** geçici worktree'sine yazılır ve `builds`
+   satırı Gate'ten **önce** `building` olarak eklenir; görevin `test_cmd`'si koşar, sonuç aynı
+   satırı `passed`/`failed` yapar. Böylece hub Gate/push arasında ölse bile satırsız merge
+   oluşmaz.
 6. **Karar.**
    - `deterministic`: build geçti → **otomatik merge**. İnsan onayı yok.
    - `judgment`: build geçti → G2 incelemesi (2 farklı `human_id`, 2 farklı aile, üretici hariç).
@@ -198,6 +201,10 @@ Ekip içi kullanımda doğru denge budur; kamuya açık bir pazar yeri için de�
 - **`POST /api/tasks/:id/revert`** — merge edilmiş işi yeni bir commit ile geri alır.
   Geçmiş yeniden yazılmaz. `decisions` satırı `supersedes = geri alınan merge sha`
   ve `reversal_json` taşır; görev `reverted` olur.
+- **Sahne reposunda eski merge:** her merge `scene.json`'u yeniden üretir. Revert çakışması
+  yalnız `scene.json` ise dosya korunur ve `scripts/build-scene.mjs` güncel objelerden yeniden
+  koşar; başka bir yol çakışırsa revert iptal edilir. Build script'i olmayan repolarda çakışma
+  409 `revert-conflict` döner.
 - **`POST /api/tasks/:id/cancel`** — açık görevi durdurur, canlı exec'leri iptal eder.
 - **`POST /api/exec/:id/cancel`** — koşan işi durdurur; runner'ın sonraki heartbeat'i 409 alır.
 - `decisions` append-only; düzeltme yeni satırla.
@@ -216,8 +223,10 @@ Ekip içi kullanımda doğru denge budur; kamuya açık bir pazar yeri için de�
 | Testler adaydan değil görevden gelir | Yapısal (I5) |
 | Yalnız `writes[]` yazılabilir | Yapısal (I14) |
 | Build otoritesi tek makine | **Bilinen sınır.** Ekip içi güven; kamuya açık pazar yeri değil |
-| Sahne reposunda eski merge revert'i | `scene.json` üretildiği için eski merge'ler 409 çakışabilir; generic repoda revert temiz |
-| Push ile `builds` satırı arası crash | Main ilerlemiş, satır yazılmamış olabilir; retry `path-exists` verir (tek yazar akışında gözlenmez) |
+| Gate, hub sürecinde senkron koşar | **Bilinen sınır.** `test_cmd` süresince hub'un event loop'u bloke olur (tavan 60 sn): SSE, heartbeat ve tüm istekler bekler; uzun build sırasında başka runner'ların lease'i düşebilir. Hedef: build'i ayrı süreç/sandbox'a taşımak |
+| Runner kimliği | Aynı `runnerId`'yi başka principal devralamaz; yeniden kayıt (token rotasyonu) yalnız owner'a açıktır (I18) |
+| Gate/push ile build sonucu arası crash | `builds` satırı Gate'ten önce `building` yazılır; satır görünür kalır, satırsız merge yoktur; retry `path-exists` verebilir |
+| Gate commit kapsamı | Commit'e yalnız aday yolları + üretilen `scene.json` girer; kabul testinin worktree çıktısı main'e sızmaz |
 | Runner hub dosya sistemini görür | **Bilinen sınır.** Uzak runner için git fetch/bundle yok; ajanlar uzaktan çalışır, runner aynı host'tadır |
 | `human_id` beyandır | **Bilinen sınır.** Kriptografik attestation yok |
 | Host root build makinesini ele geçirirse | Tespit: beklenmeyen `tree_sha`; müdahale: makineyi değiştir |
@@ -249,15 +258,16 @@ Her satır bir koda ve bir teste karşılık gelir. Testi olmayan satır burada 
 | I15 | Her Gate denemesi kalıcı `builds` satırı bırakır | `builds` insert | build satırsız merge → yok |
 | I16 | Uzak MCP, principal token olmadan araç çalıştırmaz | `POST /mcp` auth | tokensız `tools/call` → 401/-32001 |
 | I17 | Repo okuma token ister; HTTP'den yazma yok | `git-http.js` | tokensız clone → 401; push → 403 |
+| I18 | Runner kimliği sahibine bağlı; yalnız owner yeniden kaydeder | `POST /api/runners` | başka principal aynı id → 409 `runner-taken` |
 
 ## 13. Bugün neredeyiz
 
 | Katman | Durum |
 |---|---|
 | M0 mozaik PoC | silindi (M1 kapsıyor) |
-| M1 dikey dilim | ✅ 8/8 — kimlik, repo, gate+merge, MCP, judgment, spike, restart, vitrin |
+| M1 dikey dilim | ✅ 9/9 — kimlik, repo, gate+merge, MCP, judgment, spike, restart, vitrin, sahne revert |
 | M1.5 yönetişim | ✅ 10/10 — sürüm, oturum, oy, ratify, supersede, bootstrap |
-| v7 ürün mekanikleri | ✅ 7/7 — cancel, exec/görev deadline, revert, progress, generic repo, kalıcı build satırı |
+| v7 ürün mekanikleri | ✅ 8/8 — cancel, exec/görev deadline, revert, progress, generic repo, kalıcı build satırı, runner dayanıklılığı |
 | Uzak MCP | ✅ 10/10 — `POST /mcp`, 5 araç, 8 KB sınır, 401/-32700 negatifleri |
 | Git HTTP | ✅ 8/8 — kimlikli klon/fetch, 401, push 403, traversal reddi, merge sonrası fetch |
 | Pano | ✅ görev/runner/milestone açma, oy, iptal/revert, "senin için" özeti (gerçek tarayıcıda doğrulandı) |
