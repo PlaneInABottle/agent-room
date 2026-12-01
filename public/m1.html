@@ -190,6 +190,24 @@
   <section id="tab-gorevler" class="tab-panel">
     <div class="panel">
       <h2>Görevler</h2>
+      <div class="subpanel" id="taskFormWrap" hidden>
+        <h3>Görev aç</h3>
+        <div class="form-row">
+          <input id="taskTitle" placeholder="Başlık" aria-label="Görev başlığı" size="28" />
+          <select id="taskType" aria-label="Görev tipi">
+            <option value="deterministic">deterministic</option>
+            <option value="judgment">judgment</option>
+            <option value="spike">spike</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <input id="taskTestCmd" value="node --test" aria-label="Kabul testi komutu" size="18" />
+          <input id="taskWrites" value="objects/, reports/" aria-label="Yazılabilir yollar (virgülle)" size="22" />
+          <input id="taskDeadline" type="number" min="1" placeholder="deadline (dk)" aria-label="Deadline dakika" size="10" />
+        </div>
+        <textarea id="taskSpec" placeholder='spec JSON (ör. {"note":"..."} veya sahne şablonu)'>{"note":""}</textarea>
+        <div class="form-row"><button id="taskCreate" type="button">Görev aç</button></div>
+      </div>
       <div id="taskList" class="grid-cards"></div>
       <div id="taskEmpty" class="empty" hidden>Henüz görev yok. Owner, <code>POST /api/tasks</code> ile görev açar.</div>
     </div>
@@ -214,6 +232,14 @@
     <div class="panel">
       <h2>Yönetişim</h2>
       <p class="muted" id="govSession">Oturum yükleniyor…</p>
+      <div class="subpanel" id="govFormWrap" hidden>
+        <h3>Milestone aç</h3>
+        <div class="form-row">
+          <input id="msSlug" placeholder="slug (ör. mvp)" aria-label="Milestone slug" size="16" />
+          <button id="msCreate" type="button">Milestone + ilk öneri</button>
+        </div>
+        <textarea id="msContract" placeholder='contract JSON (ör. {"goal":"..."})'>{"goal":""}</textarea>
+      </div>
       <div id="govList"></div>
       <div id="govEmpty" class="empty" hidden>Henüz milestone yok. Owner, <code>POST /api/milestones</code> ile açar.</div>
     </div>
@@ -271,6 +297,14 @@
   <section id="tab-runnerlar" class="tab-panel" hidden>
     <div class="panel">
       <h2>Runner'lar</h2>
+      <div class="subpanel" id="runnerFormWrap" hidden>
+        <h3>Runner kaydı</h3>
+        <div class="form-row">
+          <input id="runnerIdInput" placeholder="runner-1" aria-label="Runner kimliği" size="16" />
+          <button id="runnerCreate" type="button">Kaydet</button>
+        </div>
+        <p class="muted" id="runnerTokenLine" hidden></p>
+      </div>
       <div id="runnerList" class="runner-list"></div>
       <div id="runnerEmpty" class="empty" hidden>Henüz runner yok. <code>POST /api/runners</code> ile kayıt açın, <code>runner-m1.js</code> çalıştırın.</div>
       <p class="muted" id="configLine" style="margin:12px 0 0"></p>
@@ -406,6 +440,11 @@
   }
 
   function renderUser() {
+    var manage = Boolean(me && (me.role === 'owner' || me.role === 'maintainer'));
+    var canRun = Boolean(me && (manage || me.role === 'contributor'));
+    $('taskFormWrap').hidden = !manage;
+    $('govFormWrap').hidden = !manage;
+    $('runnerFormWrap').hidden = !canRun;
     var logged = Boolean(token && me);
     $('loginForm').hidden = logged;
     $('userInfo').hidden = !logged;
@@ -897,6 +936,68 @@
     });
   }
 
+  function parseJsonField(id, label) {
+    var raw = $(id).value.trim();
+    if (!raw) return {};
+    try { return JSON.parse(raw); } catch (err) { throw new Error(label + ' geçerli JSON değil'); }
+  }
+
+  function submitTask() {
+    var title = $('taskTitle').value.trim();
+    if (!title) { showNotice('Başlık gerekli.', false); return; }
+    var spec;
+    try { spec = parseJsonField('taskSpec', 'spec'); } catch (err) { showNotice(err.message, false); return; }
+    var writes = $('taskWrites').value.split(',').map(function (w) { return w.trim(); }).filter(Boolean);
+    var deadlineMin = Number($('taskDeadline').value);
+    var body = {
+      type: $('taskType').value,
+      title: title,
+      spec: spec,
+      testCmd: $('taskTestCmd').value.trim() || 'node --test',
+      writes: writes.length ? writes : undefined,
+    };
+    if (deadlineMin > 0) body.deadlineMs = deadlineMin * 60000;
+    api('POST', '/api/tasks', body).then(function (result) {
+      if (result.status !== 201) { showError(result); return; }
+      $('taskTitle').value = '';
+      showNotice('Görev açıldı: ' + result.body.task.title, true);
+      fetchState();
+    }).catch(function (err) { showNotice('Görev açılamadı: ' + err.message, false); });
+  }
+
+  function createRunner() {
+    var id = $('runnerIdInput').value.trim();
+    if (!id) { showNotice('Runner kimliği gerekli.', false); return; }
+    api('POST', '/api/runners', { runnerId: id }).then(function (result) {
+      if (result.status !== 201) { showError(result); return; }
+      var line = $('runnerTokenLine');
+      line.hidden = false;
+      line.textContent = 'Token (bir kez gösterilir): ' + result.body.token +
+        ' — runner-m1.js --id ' + id + ' --token <token>';
+      showNotice('Runner kaydedildi: ' + id, true);
+      fetchState();
+    }).catch(function (err) { showNotice('Runner kaydedilemedi: ' + err.message, false); });
+  }
+
+  function createMilestone() {
+    var slug = $('msSlug').value.trim();
+    if (!slug) { showNotice('Slug gerekli.', false); return; }
+    var contract;
+    try { contract = parseJsonField('msContract', 'contract'); } catch (err) { showNotice(err.message, false); return; }
+    api('POST', '/api/milestones', { slug: slug, contract_json: contract }).then(function (result) {
+      if (result.status !== 201) { showError(result); return null; }
+      var milestoneId = result.body.milestone.id;
+      return api('POST', '/api/milestone-proposals', {
+        milestone_id: milestoneId, kind: 'initial', contract_json: contract,
+      }).then(function (proposal) {
+        if (proposal.status !== 201) { showError(proposal); return; }
+        $('msSlug').value = '';
+        showNotice('Milestone + ilk öneri açıldı: ' + slug, true);
+        fetchState();
+      });
+    }).catch(function (err) { showNotice('Milestone açılamadı: ' + err.message, false); });
+  }
+
   function cancelTask(taskId) {
     var rationale = window.prompt('İptal gerekçesi (zorunlu):', '');
     if (!rationale) return;
@@ -1006,6 +1107,10 @@
   document.querySelectorAll('.tab-btn').forEach(function (button) {
     button.addEventListener('click', function () { selectTab(button.getAttribute('data-tab')); });
   });
+
+  $('taskCreate').addEventListener('click', submitTask);
+  $('runnerCreate').addEventListener('click', createRunner);
+  $('msCreate').addEventListener('click', createMilestone);
 
   $('candidateSelect').addEventListener('change', function (event) {
     selectedCandidate = event.target.value;

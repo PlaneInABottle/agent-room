@@ -1580,6 +1580,12 @@ const tickTimer = setInterval(() => {
   }
 }, TICK_MS);
 
+// Ters proxy / tarayıcı proxy'si bağlantıyı yeniden kullanırken Node'un 5 sn
+// keepAlive süresi dolmuş bir soketi POST'a yazdırıp 502 üretebiliyor.
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
+server.requestTimeout = 30 * 60 * 1000;
+
 server.listen(PORT, () => {
   const { port } = server.address();
   console.log('[hub] Sahne Odası hazır — http://localhost:' + port);
