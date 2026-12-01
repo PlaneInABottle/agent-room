@@ -14,7 +14,7 @@ import { eventHash, verifyEventRows } from './lib/m1/events-chain.js';
 import { PALETTE, KINDS, RUBRIC, validateObject } from './lib/m1/scene.js';
 import { createMilestones } from './lib/m1/milestones.js';
 import {
-  initRoomRepo, recoverRepo, gateAndMerge, sceneManifest, repoInfo, objectPaths, hasSha,
+  initRoomRepo, recoverRepo, gateAndMerge, revertCommit, sceneManifest, repoInfo, objectPaths, hasSha,
 } from './lib/m1/repo.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -23,10 +23,11 @@ const PORT = Number(process.env.PORT ?? 8787);
 const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 const VITRIN_URL = process.env.VITRIN_URL || 'http://localhost:8788';
 
-const LEASE_MS = 6000;
+const LEASE_MS = Number(process.env.LEASE_MS || 30000);
+const MAX_EXEC_MS = Number(process.env.MAX_EXEC_MS || 30 * 60 * 1000);
 const SESSION_MS = 90 * 60 * 1000;
-const HEARTBEAT_MS = 1500;
-const OFFLINE_MS = 4000;
+const HEARTBEAT_MS = 5000;
+const OFFLINE_MS = 12000;
 const TICK_MS = 500;
 const ROLES = ['owner', 'maintainer', 'reviewer', 'contributor', 'viewer'];
 const TASK_TYPES = ['deterministic', 'judgment', 'spike'];
@@ -172,7 +173,11 @@ function taskDto(row) {
     winnerCandidateId: row.winner_candidate_id,
     winnerEpoch: row.winner_epoch,
     mergedSha: row.merged_sha,
+    testCmd: row.test_cmd || 'node --test',
+    writes: writesOf(row),
+    deadlineAt: row.deadline_at || null,
     decision: parseJson(row.decision_json, null),
+    revertedAt: row.status === 'reverted' ? row.closed_at : null,
   };
 }
 
@@ -222,6 +227,7 @@ function candidateDto(row) {
     producer: principalName(row.principal_id),
     brain: row.brain,
     baseSha: row.base_sha,
+    patchSha: row.patch_sha || null,
     paths: Object.keys(parseJson(row.files_json, {})),
     fenceSeq: row.fence_seq,
     status: row.status,
@@ -261,6 +267,8 @@ function decisionDto(row) {
     subjectType: row.subject_type,
     subjectId: row.subject_id,
     payload: parseJson(row.payload_json, null),
+    supersedes: row.supersedes || null,
+    reversal: parseJson(row.reversal_json, null),
     createdAt: row.created_at,
   };
 }
@@ -274,6 +282,21 @@ function snapshot(me) {
   });
   const candidates = sql('SELECT * FROM candidates ORDER BY created_at, id').all().map(candidateDto);
   const reviews = sql('SELECT * FROM reviews ORDER BY created_at, id').all().map(reviewDto);
+  const builds = sql('SELECT * FROM builds ORDER BY at DESC, id DESC LIMIT 50').all().map((row) => ({
+    id: row.id,
+    candidateId: row.candidate_id,
+    taskId: row.task_id,
+    generation: row.generation,
+    baseSha: row.base_sha,
+    treeSha: row.tree_sha,
+    testCmd: row.test_cmd,
+    exitCode: row.exit_code,
+    logDigest: row.log_digest,
+    durationMs: row.duration_ms,
+    host: row.host,
+    state: row.state,
+    at: row.at,
+  }));
   const decisions = sql('SELECT * FROM decisions ORDER BY created_at, id').all().map(decisionDto);
   const running = sql("SELECT * FROM execs WHERE state = 'running'").all();
   const runners = sql('SELECT * FROM runners ORDER BY created_at, id').all().map((runner) => {
@@ -315,6 +338,7 @@ function snapshot(me) {
     tasks,
     candidates,
     reviews,
+    builds,
     decisions,
     runners,
     execs: running.map((exec) => ({
@@ -324,6 +348,8 @@ function snapshot(me) {
       targetId: exec.target_id,
       fence: exec.fence,
       leaseExpiresAt: exec.lease_expires_at,
+      deadlineAt: exec.deadline_at || null,
+      progress: parseJson(exec.progress_json, null),
     })),
     events,
     eventCount,
@@ -403,6 +429,15 @@ function touchRunner(runnerId) {
 
 // --- aday dosyaları ------------------------------------------------------
 
+function writesOf(task) {
+  const list = parseJson(task.writes_json, null);
+  return Array.isArray(list) && list.length ? list : ['objects/', 'reports/'];
+}
+
+function testCmdOf(task) {
+  return String(task.test_cmd || 'node --test');
+}
+
 function normalizeFiles(task, files) {
   if (!files || typeof files !== 'object' || Array.isArray(files)) {
     throw httpError('files bir nesne olmalı', 422, { reason: 'files-invalid' });
@@ -417,8 +452,14 @@ function normalizeFiles(task, files) {
     if (!/^[a-z0-9][a-z0-9._/-]{0,120}$/i.test(file) || file.includes('..')) {
       throw httpError('geçersiz yol: ' + file, 422, { reason: 'path-invalid' });
     }
-    if (!/^(objects|reports)\//.test(file)) {
-      throw httpError('yalnız objects/ veya reports/ yazılabilir: ' + file, 422, { reason: 'path-not-allowed' });
+    const allowed = writesOf(task);
+    const ok = allowed.some((prefix) => {
+      const pre = prefix.endsWith('/') ? prefix : prefix + '/';
+      return file === prefix.replace(/\/$/, '') || file.startsWith(pre);
+    });
+    if (!ok) {
+      throw httpError('yazılamaz yol: ' + file + ' (writes[]: ' + allowed.join(', ') + ')',
+        422, { reason: 'path-not-allowed' });
     }
     const content = files[file];
     if (typeof content !== 'string') {
@@ -442,6 +483,10 @@ function normalizeFiles(task, files) {
   }
 
   const spec = parseJson(task.spec_json, {});
+  // Sahne şeması yalnız objects/ veya reports/ hedefleyen görevlerde uygulanır.
+  // Genel repo görevleri kendi testCmd + writes[] kurallarıyla çalışır.
+  const sceneTask = writesOf(task).some((p) => p.startsWith('objects/') || p.startsWith('reports/'));
+  if (!sceneTask) return out;
   const expected = task.type === 'deterministic' ? 1 : Number(spec.count);
   if (paths.length !== expected) {
     throw httpError('dosya sayısı ' + expected + ' olmalı', 422, { reason: 'files-count' });
@@ -552,11 +597,13 @@ function judgeReviews(candidateId) {
   return { summary, reason };
 }
 
-function recordDecision({ taskId, candidateId, actorId, action, rationale, subjectType, subjectId, payload }) {
+function recordDecision({ taskId, candidateId, actorId, action, rationale, subjectType, subjectId, payload,
+  supersedes, reversal }) {
   const id = newId('dec');
   const ts = now();
   sql('INSERT INTO decisions(id, task_id, candidate_id, actor_id, action, note, rationale, ' +
-    'subject_type, subject_id, payload_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    'subject_type, subject_id, payload_json, supersedes, reversal_json, created_at) ' +
+    'VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .run(
       id,
       taskId,
@@ -568,6 +615,8 @@ function recordDecision({ taskId, candidateId, actorId, action, rationale, subje
       subjectType,
       subjectId,
       JSON.stringify(payload || {}),
+      supersedes ?? null,
+      reversal ? JSON.stringify(reversal) : null,
       ts,
     );
   return { id, ts };
@@ -597,6 +646,29 @@ function finalizeMerge(task, candidate, gate, actorId) {
   });
 }
 
+// I4: merge edilen ağaç = test edilen ağaç. Bu satır silinmez; her deneme eklenir.
+function recordBuild(task, candidate, gate, state) {
+  const id = newId('bld');
+  sql('INSERT INTO builds(id, candidate_id, task_id, generation, base_sha, tree_sha, test_cmd, ' +
+    'exit_code, log_digest, duration_ms, host, state, at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(
+      id,
+      candidate.id,
+      task.id,
+      Number(candidate.generation) || 0,
+      String(gate.baseSha || candidate.base_sha || ''),
+      gate.sha || null,
+      String(gate.testCmd || testCmdOf(task)),
+      state === 'passed' ? 0 : 1,
+      gate.logDigest || null,
+      Number(gate.durationMs) || null,
+      String(gate.host || process.env.HOSTNAME || '').slice(0, 60),
+      state,
+      now(),
+    );
+  return id;
+}
+
 function mergeVerified(task, candidate, actorId) {
   const epoch = claimWinner(task.id, candidate.id);
   if (epoch === null) {
@@ -609,13 +681,17 @@ function mergeVerified(task, candidate, actorId) {
     candidateId: candidate.id,
     baseSha: candidate.base_sha,
     files: parseJson(candidate.files_json, {}),
+    testCmd: testCmdOf(task),
+    allowedPaths: writesOf(task),
   });
+  const buildId = recordBuild(task, candidate, gate, gate.ok ? 'passed' : 'failed');
   if (!gate.ok) {
     releaseWinner(task.id);
     rejectCandidate(candidate, 'gate-' + gate.reason, { output: gate.output || '' });
     emit('gate.failed', actorId, {
       candidateId: candidate.id,
       taskId: task.id,
+      buildId,
       reason: gate.reason,
       output: gate.output || '',
     });
@@ -625,6 +701,7 @@ function mergeVerified(task, candidate, actorId) {
   emit('gate.passed', actorId, {
     candidateId: candidate.id,
     taskId: task.id,
+    buildId,
     sha: gate.sha,
     tests: gate.tests,
   });
@@ -809,7 +886,8 @@ const server = http.createServer(async (req, res) => {
       if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
         throw httpError('spec nesne olmalı', 400, { reason: 'spec-invalid' });
       }
-      if (type === 'deterministic') {
+      if (type === 'deterministic' && spec.template) {
+        // Sahne doğrulaması yalnız şablon verilmişse; genel repoda spec serbest.
         const objectId = String(spec.objectId || '');
         if (!objectId) throw httpError('spec.objectId gerekli', 400, { reason: 'spec-invalid' });
         const errors = validateObject(spec.template, objectId);
@@ -821,10 +899,24 @@ const server = http.createServer(async (req, res) => {
       } else if (type === 'spike') {
         if (!String(spec.question || '').trim()) throw httpError('spike spec.question gerekli', 400, { reason: 'spec-invalid' });
       }
+      const testCmd = String(body.testCmd || 'node --test').trim().slice(0, 200);
+      if (!testCmd || /[;&|>`$]/.test(testCmd)) {
+        throw httpError('testCmd basit komut olmalı (kabuk operatörü yok)', 400, { reason: 'test-cmd-invalid' });
+      }
+      const writes = Array.isArray(body.writes) && body.writes.length
+        ? body.writes.map((w) => String(w)).filter((w) => /^[a-z0-9][a-z0-9._/-]*$/i.test(w) && !w.includes('..')).slice(0, 20)
+        : ['objects/', 'reports/'];
+      if (!writes.length) throw httpError('writes[] geçersiz', 400, { reason: 'writes-invalid' });
+      const deadlineMs = Number.isFinite(Number(body.deadlineMs)) && Number(body.deadlineMs) > 0
+        ? Math.min(Number(body.deadlineMs), 24 * 60 * 60 * 1000)
+        : null;
       const id = newId('t');
-      sql('INSERT INTO tasks(id, room_id, type, title, status, spec_json, rubric_json, created_by, created_at, exec_seq) ' +
-        "VALUES(?, ?, ?, ?, 'open', ?, ?, ?, ?, 0)")
-        .run(id, room.id, type, title, JSON.stringify(spec), type === 'judgment' ? JSON.stringify(RUBRIC) : null, principal.id, now());
+      sql('INSERT INTO tasks(id, room_id, type, title, status, spec_json, rubric_json, created_by, created_at, exec_seq, ' +
+        'test_cmd, writes_json, deadline_at, generation) ' +
+        "VALUES(?, ?, ?, ?, 'open', ?, ?, ?, ?, 0, ?, ?, ?, 0)")
+        .run(id, room.id, type, title, JSON.stringify(spec),
+          type === 'judgment' ? JSON.stringify(RUBRIC) : null, principal.id, now(),
+          testCmd, JSON.stringify(writes), deadlineMs ? now() + deadlineMs : null);
       emit('task.created', principal.id, { taskId: id, type, title });
       sendJson(res, 201, { task: taskDto(taskById(id)) });
       return;
@@ -846,6 +938,94 @@ const server = http.createServer(async (req, res) => {
       });
       return;
     }
+    const cancelTaskMatch = /^\/api\/tasks\/([^/]+)\/cancel$/.exec(pathname);
+    if (method === 'POST' && cancelTaskMatch) {
+      const principal = requirePrincipal(req, ['owner', 'maintainer']);
+      const body = await readJson(req);
+      const rationale = String(body.rationale || '').trim();
+      if (rationale.length < 3) throw httpError('gerekçe zorunlu', 400, { reason: 'rationale-required' });
+      const task = taskById(decodeURIComponent(cancelTaskMatch[1]));
+      if (!task) throw httpError('görev yok', 404, { reason: 'task-not-found' });
+      if (task.status === 'merged' || task.status === 'closed') {
+        throw httpError('merge edilmiş iş iptal edilmez; revert kullan', 409, { reason: 'use-revert' });
+      }
+      const ts = now();
+      sql("UPDATE tasks SET status = 'cancelled', cancelled_at = ?, closed_at = ? WHERE id = ?").run(ts, ts, task.id);
+      for (const exec of sql("SELECT * FROM execs WHERE target_type = 'candidate' AND state = 'running' " +
+        "AND target_id IN (SELECT id FROM candidates WHERE task_id = ?)").all(task.id)) {
+        sql("UPDATE execs SET state = 'cancelled', cancelled_at = ?, updated_at = ? WHERE id = ?").run(ts, ts, exec.id);
+      }
+      sql("UPDATE candidates SET status = 'rejected', verdict_json = ?, updated_at = ? " +
+        "WHERE task_id = ? AND status = 'submitted'")
+        .run(JSON.stringify({ reason: 'task-cancelled' }), ts, task.id);
+      recordDecision({
+        taskId: task.id, candidateId: null, actorId: principal.id, action: 'cancel',
+        rationale, subjectType: 'task', subjectId: task.id, payload: {},
+      });
+      emit('task.cancelled', principal.id, { taskId: task.id });
+      sendJson(res, 200, { task: taskDto(taskById(task.id)) });
+      return;
+    }
+
+    const revertMatch = /^\/api\/tasks\/([^/]+)\/revert$/.exec(pathname);
+    if (method === 'POST' && revertMatch) {
+      const principal = requirePrincipal(req, ['owner', 'maintainer']);
+      const body = await readJson(req);
+      const rationale = String(body.rationale || '').trim();
+      if (rationale.length < 3) throw httpError('gerekçe zorunlu', 400, { reason: 'rationale-required' });
+      const task = taskById(decodeURIComponent(revertMatch[1]));
+      if (!task) throw httpError('görev yok', 404, { reason: 'task-not-found' });
+      if (task.status !== 'merged' || !task.merged_sha) {
+        throw httpError('geri alınacak merge yok', 409, { reason: 'not-merged' });
+      }
+      const room = getRoom();
+      if (!room) throw httpError('oda yok', 409, { reason: 'no-room' });
+      const result = revertCommit(repoOf(room), { sha: task.merged_sha });
+      if (!result.ok) {
+        emit('revert.failed', principal.id, { taskId: task.id, sha: task.merged_sha, reason: result.reason });
+        throw httpError('geri alma uygulanamadı: ' + result.reason, 409, { reason: result.reason, output: result.output });
+      }
+      refreshRepo();
+      const ts = now();
+      sql("UPDATE tasks SET status = 'reverted', closed_at = ? WHERE id = ?").run(ts, task.id);
+      const decision = recordDecision({
+        taskId: task.id,
+        candidateId: task.winner_candidate_id,
+        actorId: principal.id,
+        action: 'revert',
+        rationale,
+        subjectType: 'task',
+        subjectId: task.id,
+        payload: { revertedSha: task.merged_sha, revertSha: result.sha },
+        supersedes: task.merged_sha,
+        reversal: { reverted_sha: task.merged_sha, revert_sha: result.sha },
+      });
+      emit('task.reverted', principal.id, {
+        taskId: task.id, revertedSha: task.merged_sha, revertSha: result.sha, decisionId: decision.id,
+      });
+      sendJson(res, 200, { task: taskDto(taskById(task.id)), revertedSha: task.merged_sha, revertSha: result.sha });
+      return;
+    }
+
+    const cancelExecMatch = /^\/api\/exec\/([^/]+)\/cancel$/.exec(pathname);
+    if (method === 'POST' && cancelExecMatch) {
+      const principal = requirePrincipal(req, ['owner', 'maintainer', 'contributor']);
+      const exec = sql('SELECT * FROM execs WHERE id = ?').get(decodeURIComponent(cancelExecMatch[1]));
+      if (!exec) throw httpError('exec yok', 404, { reason: 'exec-not-found' });
+      if (exec.state !== 'running') throw httpError('exec çalışmıyor: ' + exec.state, 409, { reason: 'not-running' });
+      if (principal.role === 'contributor') {
+        const runner = sql('SELECT * FROM runners WHERE id = ?').get(exec.runner_id);
+        if (!runner || runner.principal_id !== principal.id) {
+          throw httpError('başka runner işi iptal edilemez', 403, { reason: 'not-owner' });
+        }
+      }
+      const ts = now();
+      sql("UPDATE execs SET state = 'cancelled', cancelled_at = ?, updated_at = ? WHERE id = ?").run(ts, ts, exec.id);
+      emit('exec.cancelled', principal.id, { execId: exec.id, fence: exec.fence });
+      sendJson(res, 200, { exec: { id: exec.id, state: 'cancelled' } });
+      return;
+    }
+
     if (method === 'POST' && pathname === '/api/candidates') {
       const principal = requirePrincipal(req, ['owner', 'maintainer', 'contributor']);
       const body = await readJson(req);
@@ -861,9 +1041,13 @@ const server = http.createServer(async (req, res) => {
       }
       const id = newId('cand');
       const ts = now();
-      sql('INSERT INTO candidates(id, task_id, principal_id, brain, base_sha, files_json, fence_seq, status, created_at, updated_at) ' +
-        "VALUES(?, ?, ?, ?, ?, ?, 0, 'submitted', ?, ?)")
-        .run(id, task.id, principal.id, String(body.brain || 'http').slice(0, 40), baseSha, JSON.stringify(files), ts, ts);
+      // Onay yamaya bağlanır: dosya kümesinin kanonik özeti; rebase bu özeti değiştirmez.
+      const patchSha = crypto.createHash('sha256')
+        .update(JSON.stringify(Object.keys(files).sort().map((f) => [f, files[f]])))
+        .digest('hex');
+      sql('INSERT INTO candidates(id, task_id, principal_id, brain, base_sha, files_json, patch_sha, fence_seq, status, created_at, updated_at) ' +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, 0, 'submitted', ?, ?)")
+        .run(id, task.id, principal.id, String(body.brain || 'http').slice(0, 40), baseSha, JSON.stringify(files), patchSha, ts, ts);
       emit('candidate.submitted', principal.id, {
         candidateId: id,
         taskId: task.id,
@@ -918,9 +1102,9 @@ const server = http.createServer(async (req, res) => {
         .get(ts, candidate.id);
       const fence = Number(fenceRow.fence_seq);
       const execId = newId('exec');
-      sql('INSERT INTO execs(id, target_type, target_id, fence, runner_id, state, lease_expires_at, created_at, updated_at) ' +
-        "VALUES(?, 'candidate', ?, ?, ?, 'running', ?, ?, ?)")
-        .run(execId, candidate.id, fence, runner.id, ts + LEASE_MS, ts, ts);
+      sql('INSERT INTO execs(id, target_type, target_id, fence, runner_id, state, lease_expires_at, deadline_at, created_at, updated_at) ' +
+        "VALUES(?, 'candidate', ?, ?, ?, 'running', ?, ?, ?, ?)")
+        .run(execId, candidate.id, fence, runner.id, ts + LEASE_MS, ts + MAX_EXEC_MS, ts, ts);
       emit('exec.leased', runner.id, {
         execId,
         taskId: task.id,
@@ -929,13 +1113,13 @@ const server = http.createServer(async (req, res) => {
         runnerId: runner.id,
       });
       sendJson(res, 200, {
-        exec: { id: execId, fence, leaseExpiresAt: ts + LEASE_MS },
+        exec: { id: execId, fence, leaseExpiresAt: ts + LEASE_MS, deadlineAt: ts + MAX_EXEC_MS },
         candidate: {
           id: candidate.id,
           baseSha: candidate.base_sha,
           files: parseJson(candidate.files_json, {}),
         },
-        task: { id: task.id, title: task.title, type: task.type },
+        task: { id: task.id, title: task.title, type: task.type, testCmd: testCmdOf(task) },
         repo: { bare: room.repo_bare, work: room.repo_work },
         leaseMs: LEASE_MS,
         heartbeatMs: HEARTBEAT_MS,
@@ -959,9 +1143,20 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const ts = now();
-      sql('UPDATE execs SET lease_expires_at = ?, updated_at = ? WHERE id = ?').run(ts + LEASE_MS, ts, exec.id);
+      if (exec.deadline_at && ts > exec.deadline_at) {
+        sql("UPDATE execs SET state = 'expired', cancelled_at = ?, updated_at = ? WHERE id = ?").run(ts, ts, exec.id);
+        const cand = candidateById(exec.target_id);
+        if (cand && cand.status === 'submitted') rejectCandidate(cand, 'deadline');
+        sendJson(res, 409, { error: 'exec deadline aşıldı', reason: 'deadline' });
+        return;
+      }
+      const progress = body.progress && typeof body.progress === 'object'
+        ? JSON.stringify(body.progress).slice(0, 600)
+        : exec.progress_json;
+      sql('UPDATE execs SET lease_expires_at = ?, updated_at = ?, progress_json = ? WHERE id = ?')
+        .run(ts + LEASE_MS, ts, progress, exec.id);
       touchRunner(runner.id);
-      sendJson(res, 200, { ok: true, leaseExpiresAt: ts + LEASE_MS });
+      sendJson(res, 200, { ok: true, leaseExpiresAt: ts + LEASE_MS, deadlineAt: exec.deadline_at || null });
       return;
     }
     if (method === 'POST' && pathname === '/api/exec/submit') {

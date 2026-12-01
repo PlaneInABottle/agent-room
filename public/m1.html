@@ -163,6 +163,7 @@
     <button class="tab-btn active" data-tab="gorevler" type="button">Görevler</button>
     <button class="tab-btn" data-tab="adaylar" type="button">Adaylar</button>
     <button class="tab-btn" data-tab="inceleme" type="button">İnceleme</button>
+    <button class="tab-btn" data-tab="yonetisim" type="button">Yönetişim</button>
     <button class="tab-btn" data-tab="olaylar" type="button">Olay Akışı</button>
     <button class="tab-btn" data-tab="runnerlar" type="button">Runner'lar</button>
   </nav>
@@ -206,6 +207,15 @@
         </table>
       </div>
       <div id="candidateEmpty" class="empty" hidden>Henüz aday yok. Beyanlar aday gönderdiğinde burada görünür.</div>
+    </div>
+  </section>
+
+  <section id="tab-yonetisim" class="tab-panel" hidden>
+    <div class="panel">
+      <h2>Yönetişim</h2>
+      <p class="muted" id="govSession">Oturum yükleniyor…</p>
+      <div id="govList"></div>
+      <div id="govEmpty" class="empty" hidden>Henüz milestone yok. Owner, <code>POST /api/milestones</code> ile açar.</div>
     </div>
   </section>
 
@@ -274,7 +284,11 @@
 
   var $ = function (id) { return document.getElementById(id); };
   var TYPE_LABEL = { deterministic: 'Deterministik', judgment: 'Muglak', spike: 'Spike' };
-  var TASK_STATUS = { open: 'Açık', accepted: 'Kabul edildi', merged: 'Birleşti', decided: 'Karar verildi', closed: 'Kapandı' };
+  var TASK_STATUS = {
+    open: 'Açık', accepted: 'Kabul edildi', merged: 'Birleşti', decided: 'Karar verildi', closed: 'Kapandı',
+    running: 'Çalışıyor', review: 'İncelemede', merging: 'Birleşiyor', cancelled: 'İptal edildi',
+    reverted: 'Geri alındı', failed: 'Başarısız', blocked_approval: 'Onay bekliyor'
+  };
   var CANDIDATE_STATUS = { submitted: 'Gönderildi', merged: 'Birleşti', rejected: 'Reddedildi', decided: 'Karar verildi' };
   var RUNNER_STATUS = { working: 'Çalışıyor', idle: 'Boşta', offline: 'Çevrimdışı' };
   var REASONS = {
@@ -436,7 +450,21 @@
       if (task.winnerEpoch) meta.appendChild(node('span', '', 'kazanan epoch: ' + task.winnerEpoch));
       if (task.spec && task.spec.objectId) meta.appendChild(node('span', 'mono', task.spec.objectId));
       if (task.spec && task.spec.count) meta.appendChild(node('span', '', 'obje hedefi: ' + task.spec.count));
+      if (task.testCmd) meta.appendChild(node('span', 'mono', 'test: ' + task.testCmd));
+      if (task.writes) meta.appendChild(node('span', 'mono', 'yazar: ' + task.writes.join(', ')));
+      if (task.deadlineAt) meta.appendChild(node('span', '', 'bitiş: ' + formatClock(task.deadlineAt)));
       card.appendChild(meta);
+      var canManage = token && me && (me.role === 'owner' || me.role === 'maintainer');
+      if (canManage && (task.status === 'open' || task.status === 'running' || task.status === 'review' || task.status === 'blocked_approval')) {
+        var cancel = node('button', 'ghost danger', 'Görevi iptal et');
+        cancel.addEventListener('click', function () { cancelTask(task.id); });
+        card.appendChild(cancel);
+      }
+      if (canManage && task.status === 'merged') {
+        var revert = node('button', 'ghost', 'Merge geri al');
+        revert.addEventListener('click', function () { revertTask(task.id); });
+        card.appendChild(revert);
+      }
       if (task.decision) {
         var decision = task.decision;
         var noteText = decision.rationale || decision.note;
@@ -668,6 +696,10 @@
       case 'review.submitted': return { cls: 'ev-decision', text: d.reviewer + ' inceleme yazdı (ortalama ' + d.average + ')' };
       case 'decision.recorded': return { cls: 'ev-decision', text: 'Karar kaydı: ' + d.action + (d.note ? ' — ' + d.note : '') };
       case 'task.merged': return { cls: 'ev-good', text: 'Görev merge edildi: ' + shortSha(d.sha) };
+      case 'task.cancelled': return { cls: 'ev-bad', text: 'Görev iptal edildi' };
+      case 'task.reverted': return { cls: 'ev-bad', text: 'Merge geri alındı: ' + shortSha(d.revertedSha) + ' → ' + shortSha(d.revertSha) };
+      case 'exec.cancelled': return { cls: 'ev-exec', text: 'Exec iptal edildi (fence ' + d.fence + ')' };
+      case 'revert.failed': return { cls: 'ev-bad', text: 'Geri alma başarısız: ' + (d.reason || '') };
       case 'task.decided': return { cls: 'ev-decision', text: 'Görev karara bağlandı (merge yok)' };
       case 'task.close': return { cls: 'ev-decision', text: 'Görev kapatıldı (merge yok): ' + (d.rationale || '') };
       case 'task.closed': return { cls: 'ev-decision', text: 'Görev kapatıldı (merge yok): ' + (d.rationale || '') };
@@ -700,6 +732,15 @@
         meta.appendChild(node('span', '', 'fence: ')).appendChild(node('b', '', runner.currentExec.fence));
         var target = taskById(runner.currentExec.targetId);
         meta.appendChild(node('span', '', 'iş: ')).appendChild(node('b', '', target ? target.title : runner.currentExec.targetId));
+        if (runner.currentExec.deadlineAt) {
+          meta.appendChild(node('span', '', 'deadline: ' + formatClock(runner.currentExec.deadlineAt)));
+        }
+        var progress = runner.currentExec.progress;
+        if (progress) {
+          var ptext = [progress.phase, progress.step !== undefined ? 'adım ' + progress.step : null, progress.lastLine]
+            .filter(Boolean).join(' · ');
+          if (ptext) meta.appendChild(node('span', 'mono', ptext.slice(0, 120)));
+        }
       } else {
         meta.appendChild(node('span', '', 'iş: ')).appendChild(node('b', '', '—'));
       }
@@ -713,6 +754,67 @@
       : '';
   }
 
+  function renderGovernance() {
+    var block = state ? state.milestone : null;
+    var session = block && block.session;
+    $('govSession').textContent = session
+      ? 'Oturum #' + session.seq + ' · bitiş ' + (session.plannedEndAt ? formatClock(session.plannedEndAt) : '—') +
+        (block.bootstrap ? ' · Gün-1 bootstrap' : '')
+      : (block ? 'Açık oturum yok; ilk öneri açıldığında oturum başlar.' : 'Oda yok.');
+
+    var list = $('govList');
+    list.replaceChildren();
+    var milestones = block ? block.milestones : [];
+    $('govEmpty').hidden = milestones.length > 0;
+    for (var i = 0; i < milestones.length; i += 1) {
+      var ms = milestones[i];
+      var card = node('div', 'task-card');
+      var row = node('div', 'row');
+      row.appendChild(node('span', 'mono', ms.slug));
+      row.appendChild(node('span', 'status ' + (ms.state === 'ratified' ? 'merged' : 'open'), ms.state));
+      card.appendChild(row);
+      var meta = node('div', 'meta');
+      if (ms.currentVersion) {
+        meta.appendChild(node('span', '', 'sürüm: v' + ms.currentVersion.versionNo + ' (' + shortSha(ms.currentVersion.contractHash) + ')'));
+      }
+      if (ms.gateEvasion) meta.appendChild(node('span', 'status rejected', 'gate_evasion'));
+      if (ms.supersededBy) meta.appendChild(node('span', '', 'superseded'));
+      card.appendChild(meta);
+
+      var proposals = ms.openProposals || [];
+      for (var j = 0; j < proposals.length; j += 1) {
+        var proposal = proposals[j];
+        var box = node('div', 'subpanel');
+        box.appendChild(node('p', '', proposal.kind + ' önerisi · oy ' + proposal.yes + '/' + proposal.required +
+          ' (hayır ' + proposal.no + ', çekimser ' + proposal.abstain + ')'));
+        box.appendChild(node('p', 'muted', 'kapanış ' + (proposal.closesAt ? formatClock(proposal.closesAt) : '—') +
+          (proposal.lockAt ? ' · kilit ' + formatClock(proposal.lockAt) : '')));
+        if (token && me && (me.role === 'owner' || me.role === 'maintainer' || me.role === 'reviewer')) {
+          var voteRow = node('div', 'form-row');
+          ['yes', 'no', 'abstain'].forEach(function (value) {
+            var label = value === 'yes' ? 'Evet' : value === 'no' ? 'Hayır' : 'Çekimser';
+            var button = node('button', value === 'yes' ? '' : 'ghost', label);
+            button.addEventListener('click', function () { submitVote(proposal.id, value); });
+            voteRow.appendChild(button);
+          });
+          box.appendChild(voteRow);
+        }
+        card.appendChild(box);
+      }
+      list.appendChild(card);
+    }
+  }
+
+  function submitVote(proposalId, value) {
+    api('POST', '/api/milestone-proposals/' + encodeURIComponent(proposalId) + '/vote', { vote: value })
+      .then(function (result) {
+        if (result.status !== 200) { showError(result); return; }
+        showNotice('Oy kaydedildi: ' + value, true);
+        fetchState();
+      })
+      .catch(function (err) { showNotice('Oy kaydedilemedi: ' + err.message, false); });
+  }
+
   function render() {
     renderHeader();
     renderTasks();
@@ -720,6 +822,7 @@
     renderReview();
     renderEvents();
     renderRunners();
+    renderGovernance();
   }
 
   function fetchState() {
@@ -792,6 +895,30 @@
     }).catch(function (err) {
       showNotice('Karar gönderilemedi: ' + err.message, false);
     });
+  }
+
+  function cancelTask(taskId) {
+    var rationale = window.prompt('İptal gerekçesi (zorunlu):', '');
+    if (!rationale) return;
+    api('POST', '/api/tasks/' + encodeURIComponent(taskId) + '/cancel', { rationale: rationale })
+      .then(function (result) {
+        if (result.status !== 200) { showError(result); return; }
+        showNotice('Görev iptal edildi.', true);
+        fetchState();
+      })
+      .catch(function (err) { showNotice('Görev iptal edilemedi: ' + err.message, false); });
+  }
+
+  function revertTask(taskId) {
+    var rationale = window.prompt('Geri alma gerekçesi (zorunlu):', '');
+    if (!rationale) return;
+    api('POST', '/api/tasks/' + encodeURIComponent(taskId) + '/revert', { rationale: rationale })
+      .then(function (result) {
+        if (result.status !== 200) { showError(result); return; }
+        showNotice('Merge geri alındı: ' + shortSha(result.body.revertSha), true);
+        fetchState();
+      })
+      .catch(function (err) { showNotice('Geri alınamadı: ' + err.message, false); });
   }
 
   function closeTask(taskId) {

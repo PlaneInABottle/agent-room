@@ -1,13 +1,19 @@
-# Agent Room — Sahne Odası (M1 + M1.5)
+# Agent Room — Sahne Odası (v7)
 
 Davet/kimlik, SQLite kalıcılığı, roller, gerçek git reposu, beyan (brain) ≠ runner ayrımı,
 **aday → Gate → tek merger → ff-only merge**, MCP stdio sunucusu, ayrı origin'de oynanabilir
 statik 3D vitrin ve **milestone yönetişimi** (öneri → oy → ratify → supersede).
 
+v7 ürün mekanikleri: **görev iptali, merge geri alma, exec deadline + ilerleme, kalıcı build
+satırı, repo-agnostik `testCmd` + `writes[]`**. Receipt/quorum/kanarya katmanı kaldırıldı;
+tek doğrulama otoritesi Gate build'idir.
+
 - `node demo-m1.mjs` → 8/8 PASS
 - `node demo-m1_5.mjs` → 10/10 PASS
+- `node demo-v7.mjs` → 6/6 PASS
 
-Mimari: `docs/ARCHITECTURE.md` (tek kanonik dosya). Denetim süreci: `docs/AUDIT-LOOP.md`.
+Mimari: `docs/ARCHITECTURE.md` (v7, tek kanonik dosya). Eski sürümler ve denetim kaydı:
+`docs/audit/` (normatif değil).
 
 Dış bağımlılık yoktur: `node_modules` yok, CDN yok, build adımı yok. Tek vendor dosyası
 `vitrin/vendor/three.module.js` (three.js r160, MIT; kaynak: unpkg `three@0.160.0/build/three.module.js`).
@@ -40,6 +46,19 @@ RUNNER_TOKEN=<token> node runner-m1.js --id runner-1 --hub http://127.0.0.1:8787
 # 5) Örnek beyan (aday üretir, yürütmez)
 AGENT_ROOM_TOKEN=$TOKEN AGENT_ROOM_HUB=http://127.0.0.1:8787 node brain.mjs
 ```
+
+Gerçek bir proje için görev, kabul testini ve yazılabilir yolları taşır:
+
+```bash
+curl -s localhost:8787/api/tasks -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"type":"deterministic","title":"login testi","spec":{},
+       "testCmd":"node --test","writes":["src/"],"deadlineMs":1800000}'
+```
+
+`testCmd` görevden gelir; aday kendi kabul testini değiştiremez. `writes[]` dışındaki her yol
+admission'da reddedilir. Aday yoksa görev `POST /api/tasks/:id/cancel` ile iptal edilir;
+merge edilmiş iş `POST /api/tasks/:id/revert` ile yeni bir commit olarak geri alınır.
 
 Tek komutla uçtan uca kabul senaryosu (hub + vitrin + 2 runner + MCP + 3 kullanıcı):
 
@@ -80,7 +99,7 @@ oluştururken `human_id` ve `model_family` verir; bunlar principal'a ve oylara t
 brain  --POST /api/tasks/:id/claim-->  niyet kaydı (yürütmez)
 brain  --POST /api/candidates------->  aday (dosya seti + base_sha); aynı göreve N aday normaldir
 runner --POST /api/exec/claim------>  doğrulama lease'i (fence)
-runner  -- geçici worktree + test -->  hızlı ön kontrol
+runner  -- git archive + testCmd --->  hızlı ön kontrol (bare repoda worktree açmaz)
 runner --POST /api/exec/submit----->  sonuç; runner çıktısı YAYINLANMAZ
 hub     -- Gate (main + aday)------>  manifest + testler sıfırdan üretilir
 hub     -- tek merger ------------->  commit + git merge --ff-only + push
@@ -123,10 +142,17 @@ package.json  lib/objects.mjs  scripts/build-scene.mjs
 test/objects.test.js  test/scene.test.js  objects/  reports/  scene.json
 ```
 
-Aday dosyaları yalnız `objects/*.json` (deterministik/muglak) veya `reports/*.md` (spike) olabilir.
-Merge akışı: güncel `main` üzerinde geçici worktree → aday dosyaları → `node scripts/build-scene.mjs`
-(manifest) → `node --test` → commit → `git merge --ff-only` → `git push origin main`. Tek kuyruk,
-tek merger; main'e force push yoktur.
+Aday dosyaları görevin `writes[]` listesiyle sınırlıdır (varsayılan `objects/`, `reports/`).
+Merge akışı: güncel `main` üzerinde geçici worktree → aday dosyaları → varsa
+`node scripts/build-scene.mjs` → görevin `testCmd`'si → commit → `git merge --ff-only` →
+`git push origin main`. Tek kuyruk, tek merger; main'e force push yoktur.
+
+Her deneme `builds` tablosuna yazılır: `base_sha`, `tree_sha`, `test_cmd`, `exit_code`,
+`log_digest`, `duration_ms`, `host`, `state`. Merge edilen `tree_sha`, test edilen commit'in
+ta kendisidir (I4). Gate başarısızsa satır silinmez; yeni deneme yeni satır ekler.
+
+Geri alma: `POST /api/tasks/:id/revert` merge commit'ini ters çevirir, geçmişi yeniden yazmaz;
+`decisions` satırı `supersedes = <merge sha>` ve `reversal_json` taşır.
 
 ## API
 
@@ -137,12 +163,15 @@ tek merger; main'e force push yoktur.
 | POST | `/api/rooms` | owner; repo + ilk commit |
 | GET | `/api/state` | herkese açık okuma; token varsa `me` |
 | GET | `/api/stream` | SSE; her değişimde tam snapshot |
-| POST | `/api/tasks` | owner/maintainer; `{type,title,spec}` |
+| POST | `/api/tasks` | owner/maintainer; `{type,title,spec,testCmd?,writes?,deadlineMs?}` |
+| POST | `/api/tasks/:id/cancel` | owner/maintainer; `{rationale}`; merge edilmiş iş 409 `use-revert` |
+| POST | `/api/tasks/:id/revert` | owner/maintainer; `{rationale}`; yeni revert commit'i |
+| POST | `/api/exec/:id/cancel` | runner sahibi/owner; koşan işi durdurur |
 | POST | `/api/tasks/:id/claim` | beyan niyeti (contributor+) |
 | POST | `/api/candidates` | `{taskId, files, baseSha, brain}` (contributor+) |
 | POST | `/api/runners` | `{runnerId}` → runner token (viewer hariç) |
 | POST | `/api/exec/claim` | runner token; 204 = iş yok |
-| POST | `/api/exec/heartbeat` | `{execId, fence}` |
+| POST | `/api/exec/heartbeat` | `{execId, fence, progress?}`; deadline aşıldıysa 409 |
 | POST | `/api/exec/submit` | `{execId, fence, result}`; eski fence → 409 `stale-fence` |
 | POST | `/api/reviews` | `{candidateId, scores, comment}`; üretici → 403 |
 | POST | `/api/decisions` | owner; `{rationale}` zorunlu; `approve`/`reject` (muglak), `decide`/`reject` (spike) |
@@ -176,6 +205,9 @@ Claude/Cursor benzeri istemci yapılandırması:
 }
 ```
 
+`state_get` yanıtı 8 KB ile sınırlıdır ve alanları kırpılmış bir DTO döner (I10): oda içeriği
+veri olarak taşınır, talimat olarak değil.
+
 Demo, MCP'yi gerçek bir alt süreç olarak başlatır; `initialize`, `tools/list` ve
 `tools/call candidate_submit` çağrılarını doğrular.
 
@@ -195,11 +227,13 @@ Sahne: 8×8 zemin, kutular/küreler/koniler; sürükle-döndür, tekerlek-yakın
 ## Kalıcılık
 
 - SQLite: `data/hub.sqlite` (WAL). Tablolar: principals, invites, rooms, tasks, brain_claims,
-  candidates, execs, reviews, decisions, events, runners, meta.
+  candidates, execs, builds, reviews, decisions, events, runners, meta (+ milestone yönetişim
+  tabloları). `builds` her Gate denemesini kalıcı tutar.
 - Hub restart sonrası görev/aday/inceleme/karar/olay sayıları korunur; demo bunu birebir sayarak
   doğrular. Açılışta yarım kalan lease'ler güvenli biçimde kapatılır (yukarıdaki TTL kuralı).
-- Pano: `http://localhost:8787/` (Türkçe tek sayfa). Vitrin linki, görev/aday/inceleme/olay/runner
-  panelleri; boş ve hata durumları yazılıdır.
+- Pano: `http://localhost:8787/` (Türkçe tek sayfa). Görev/aday/inceleme/yönetişim/olay/runner
+  panelleri; boş ve hata durumları yazılıdır. Yönetişim sekmesinden milestone önerilerine oy
+  verilir; görev kartlarından iptal ve merge geri alma yapılır.
 
 ## `demo-m1.mjs` ne kanıtlar?
 
@@ -222,20 +256,33 @@ Sahne: 8×8 zemin, kutular/küreler/koniler; sürükle-döndür, tekerlek-yakın
 8. Vitrin `/scene.json` 10 obje döner (repo ile eşit), CSP dört direktifi içerir, three.js vendor
    servis edilir, vitrin portu hub'dan farklıdır.
 
+## v7 — ürün mekanikleri (`demo-v7.mjs`, 6/6)
+
+1. Generic repo: görev `writes:['src/']` ile açılır; `objects/` adayı 422 alır, `src/` merge olur;
+   `builds` satırı `tree_sha = merge sha`, `exit_code = 0`, `log_digest` 64 hex.
+2. `testCmd: 'node -e process.exit(1)'` gerçekten koşar: merge yok, aday `rejected`, build `failed`.
+3. Görev iptali: görev `cancelled`, canlı exec'ler kapanır, sonraki aday 409.
+4. Merge edilmiş iş iptal edilemez: 409 `use-revert`.
+5. Exec mutlak deadline: heartbeat `{phase,step,lastLine}` ilerlemeyi panoya taşır; deadline sonrası
+   heartbeat 409 `deadline`.
+6. Merge geri alma: yeni commit main'i ilerletir, görev `reverted`, karar `supersedes` +
+   `reversal_json` taşır; ikinci geri alma 409 `not-merged`.
+
 ## M1.5 — Milestone yönetişimi
 
 `milestones` kimlik, `milestone_versions` değişmez içeriktir. Akış: öneri → oy → ratify → supersede.
 `node demo-m1_5.mjs` → 10/10 PASS; M1 (`demo-m1.mjs` 8/8) değişmez.
 
 ```bash
-node demo-m1_5.mjs          # PASS 9/9, exit 0
+node demo-m1_5.mjs          # PASS 10/10, exit 0
 node demo-m1_5.mjs --keep   # veri dizinini korur (inceleme için)
 ```
 
 Kurallar:
 
 - **Quorum:** `required = min(active, max(2, ceil(2*active/3)))`. `active` = son 30 günde merge
-  edilmiş katkısı olan owner/maintainer/reviewer. Çekimser quorum'a sayılmaz; `required` kadar YES
+  edilmiş adayı **veya** geçerli incelemesi olan owner/maintainer/reviewer (v7: yalnız üretim
+  sayılmıyor; sadece inceleme yapan reviewer de seçmen). Çekimser quorum'a sayılmaz; `required` kadar YES
   gerekir. `active < 2` → öneri `blocked_approval`'da bekler; sweeper onu taşımaz veya düşürmez
   (sessiz ratify/drop yok).
 - **Gün-1 bootstrap (Y-18):** hiç ratify edilmiş sürüm yokken `active` = davetli tüm
@@ -293,12 +340,17 @@ lib/m1/scene.js        obje sözleşmesi/palet/rubrik (hub tarafı)
 repo-seed/             her oda için başlangıç repo içeriği
 demo-m1.mjs            uçtan uca M1 senaryosu (PASS/FAIL)
 demo-m1_5.mjs          uçtan uca M1.5 yönetişim senaryosu (PASS/FAIL)
+demo-v7.mjs            v7 ürün mekanikleri senaryosu (PASS/FAIL)
+docs/ARCHITECTURE.md   v7 kanonik mimari
+docs/audit/            v6.2 mimarisi ve denetim kaydı (tarih, normatif değil)
 ```
 
 ## Ne kanıtlamaz / bilinen eksikler
 
 - **İzolasyon yok:** Docker sandbox bu makinede yok; runner işi geçici worktree'de aynı kullanıcıyla
   çalıştırır. Gate de aynı host'tadır. Ağ/kernel izolasyonu, cap-drop, read-only root yoktur.
+- **Gate hub sürecinde çalışır:** `gateAndMerge` hub sürecinde `git worktree` + `testCmd` koşar.
+  v7 hedefi build'i ayrı süreç/sandbox'a taşımak; taşınana kadar bu bilinen bir sapmadır.
 - **Sidecar/egress yok:** M1'de secret ve dış ağ yoktur; sidecar yalnız tasarım notudur.
 - **Tek makine:** 3 principal farklı makinelerden değil, aynı hub'a HTTP ile bağlanır.
 - **Tek oda / tek merger:** Shard, dağıtık kuyruk, çoklu repo yoktur.

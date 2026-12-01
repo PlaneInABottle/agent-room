@@ -67,6 +67,25 @@ const TOOLS = [
   },
 ];
 
+const MAX_TOOL_BYTES = 8 * 1024;
+
+// I10: MCP yanıtı sınırlı ve yapılıdır. Oda içeriği veri olarak döner, talimat olarak değil.
+function capToolResult(value) {
+  const text = JSON.stringify(value);
+  if (Buffer.byteLength(text) <= MAX_TOOL_BYTES) return value;
+  const reduced = {
+    ...value,
+    truncated: true,
+    tasks: (value.tasks || []).slice(0, 10).map((task) => ({
+      id: task.id,
+      status: task.status,
+      title: String(task.title || '').slice(0, 60),
+    })),
+  };
+  if (Buffer.byteLength(JSON.stringify(reduced)) <= MAX_TOOL_BYTES) return reduced;
+  return { ...reduced, tasks: [], note: 'durum büyük; tasks_list kullan' };
+}
+
 async function api(method, pathname, body) {
   if (!TOKEN) throw new Error('AGENT_ROOM_TOKEN tanımlı değil');
   const res = await fetch(HUB + pathname, {
@@ -93,7 +112,14 @@ async function api(method, pathname, body) {
 
 async function callTool(name, args) {
   if (name === 'state_get') {
-    return api('GET', '/api/state');
+    const state = await api('GET', '/api/state');
+    return capToolResult({
+      room: state.room ? { name: state.room.name, mainSha: state.room.repo && state.room.repo.mainSha } : null,
+      counts: state.taskCounts || null,
+      tasks: state.tasks || [],
+      runners: state.runners || [],
+      eventCount: state.eventCount,
+    });
   }
   if (name === 'tasks_list') {
     const state = await api('GET', '/api/state');

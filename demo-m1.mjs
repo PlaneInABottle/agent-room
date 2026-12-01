@@ -227,7 +227,7 @@ async function main() {
   console.log('');
 
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-room-m1-'));
-  hub = spawnChild('hub', ['hub.js'], { PORT: '0', DATA_DIR: dataDir });
+  hub = spawnChild('hub', ['hub.js'], { PORT: '0', DATA_DIR: dataDir, LEASE_MS: '6000', OFFLINE_MS: '4000' });
   const ready = await waitForLine('hub', hub, /HUB_READY (\d+)/);
   const bootstrap = await waitForLine('hub', hub, /BOOTSTRAP_INVITE (\S+)/);
   hubPort = Number(ready[1]);
@@ -719,7 +719,7 @@ async function main() {
 
     hub.kill('SIGTERM');
     await waitForExit(hub, 10000);
-    hub = spawnChild('hub-2', ['hub.js'], { PORT: String(hubPort), DATA_DIR: dataDir });
+    hub = spawnChild('hub-2', ['hub.js'], { PORT: String(hubPort), DATA_DIR: dataDir, LEASE_MS: '6000', OFFLINE_MS: '4000' });
     const ready2 = await waitForLine('hub-2', hub, /HUB_READY (\d+)/);
     if (Number(ready2[1]) !== hubPort) throw new Error('yeni hub port ' + ready2[1] + ' ≠ ' + hubPort);
     if (/BOOTSTRAP_INVITE/.test(hub.log)) throw new Error('restart yeni bootstrap daveti üretti');

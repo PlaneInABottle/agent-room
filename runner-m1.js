@@ -70,8 +70,10 @@ function parseTestOutput(output) {
   return { pass: pass ? Number(pass[1]) : 0, fail: fail ? Number(fail[1]) : 0 };
 }
 
-function runTests(cwd) {
-  const res = spawnSync(process.execPath, ['--test'], {
+function runTests(cwd, testCmd) {
+  const cmd = String(testCmd || 'node --test').trim();
+  const argv = cmd.split(/\s+/);
+  const res = spawnSync(argv[0], argv.slice(1), {
     cwd,
     encoding: 'utf8',
     timeout: 60000,
@@ -87,14 +89,17 @@ function runTests(cwd) {
 async function verify(job) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-room-verify-'));
   const work = path.join(root, 'repo');
-  let added = false;
   try {
-    execFileSync('git', ['-C', job.repo.bare, 'worktree', 'add', '--detach', work, job.candidate.baseSha], {
+    // Pre-check bare repoda worktree açmaz: eşzamanlı runner'lar ve Gate aynı
+    // repo.git/worktrees dizinini yarışa sokmasın. Arşiv çıkarmak yeterli.
+    fs.mkdirSync(work, { recursive: true });
+    const archive = execFileSync('git', ['-C', job.repo.bare, 'archive', '--format=tar', job.candidate.baseSha], {
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 30000,
-      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
     });
-    added = true;
+    const untar = spawnSync('tar', ['-x', '-C', work], { input: archive, timeout: 30000 });
+    if (untar.status !== 0) throw new Error('arşiv açılamadı: ' + String(untar.stderr || ''));
     for (const [file, content] of Object.entries(job.candidate.files)) {
       const target = path.resolve(work, file);
       if (!target.startsWith(work + path.sep)) throw new Error('yol repo dışında: ' + file);
@@ -102,15 +107,17 @@ async function verify(job) {
       fs.writeFileSync(target, content);
     }
     // Üretilen manifest yalnız Gate/merger'ın işi; burada yalnız ön kontrol için üretilir.
-    const build = spawnSync(process.execPath, ['scripts/build-scene.mjs'], { cwd: work, encoding: 'utf8', timeout: 30000 });
-    if (build.status !== 0) {
-      return {
-        passed: false,
-        tests: { pass: 0, fail: 0 },
-        outputTail: (String(build.stdout || '') + String(build.stderr || '')).slice(-1500),
-      };
+    if (fs.existsSync(path.join(work, 'scripts', 'build-scene.mjs'))) {
+      const build = spawnSync(process.execPath, ['scripts/build-scene.mjs'], { cwd: work, encoding: 'utf8', timeout: 30000 });
+      if (build.status !== 0) {
+        return {
+          passed: false,
+          tests: { pass: 0, fail: 0 },
+          outputTail: (String(build.stdout || '') + String(build.stderr || '')).slice(-1500),
+        };
+      }
     }
-    return runTests(work);
+    return runTests(work, job.task && job.task.testCmd);
   } catch (err) {
     return {
       passed: false,
@@ -118,14 +125,6 @@ async function verify(job) {
       outputTail: String(err.stdout || '') + String(err.stderr || '') + String(err.message || ''),
     };
   } finally {
-    if (added) {
-      try {
-        execFileSync('git', ['-C', job.repo.bare, 'worktree', 'remove', '--force', work], {
-          stdio: ['ignore', 'pipe', 'pipe'],
-          timeout: 30000,
-        });
-      } catch {}
-    }
     try {
       fs.rmSync(root, { recursive: true, force: true });
     } catch {}
