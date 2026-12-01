@@ -1483,6 +1483,10 @@ const server = http.createServer(async (req, res) => {
           sendJson(res, 409, { error: 'aday zaten karara bağlandı', reason: merged.reason });
           return;
         }
+        if (merged.reason === 'sandbox-untrusted') {
+          sendJson(res, 409, { error: 'sandbox backend doğrulanmadı', reason: merged.reason, gate: merged.gate });
+          return;
+        }
         sendJson(res, 200, { accepted: true, merged: false, reason: merged.reason, gate: merged.gate });
         return;
       }

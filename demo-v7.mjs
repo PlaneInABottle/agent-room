@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const TOTAL = 10;
+const TOTAL = 11;
 let passed = 0;
 const children = [];
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-room-v7-'));
@@ -20,7 +20,7 @@ const tokens = {};
 function spawnHub(env) {
   const child = spawn(process.execPath, ['hub.js'], {
     cwd: here,
-    env: { ...process.env, PORT: '0', DATA_DIR: dataDir, ...env },
+    env: { ...process.env, PORT: '0', DATA_DIR: dataDir, GATE_SANDBOX: 'docker', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.log = '';
@@ -525,6 +525,132 @@ async function main() {
     }
 
     return 'state RTT ' + rtt + ' ms + SSE canlı, seri Gate ' + elapsed + ' ms, sandbox=docker + EROFS probe, sandbox=none merge';
+  });
+
+  await step(11, 'Sandbox backend kanıtla seçilir: auto microvm→docker, explicit microvm fail-closed', async () => {
+    const msbAvailable = (() => {
+      try {
+        execFileSync('sh', ['-c', 'command -v msb'], { stdio: ['ignore', 'pipe', 'ignore'] });
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+
+    // (a) auto: probe sonucu seçimi belirler; seçilen backend'de küçük iş merge olur.
+    const autoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-room-v7-auto-'));
+    const autoHub = spawnHub({ GATE_SANDBOX: 'auto', DATA_DIR: autoDir });
+    const savedBase = base;
+    let probeDetail = '';
+    let failDetail = 'msb yok, fail-closed atlandı';
+    let plumbDetail = 'msb yok, plumbing atlandı';
+    try {
+      const autoInv = await waitFor(autoHub, /BOOTSTRAP_INVITE (\S+)/);
+      const autoReady = await waitFor(autoHub, /HUB_READY (\d+)/);
+      base = 'http://127.0.0.1:' + autoReady[1];
+      const owner = expect(await api('POST', '/api/auth/login', { invite: autoInv[1], name: 'AutoDeniz' }), 200, 'auto login').token;
+      expect(await api('POST', '/api/rooms', { name: 'auto oda' }, owner), 201, 'auto oda');
+      const runner = expect(await api('POST', '/api/runners', { runnerId: 'auto-r1' }, owner), 201, 'auto runner');
+      const st = expect(await api('GET', '/api/state', undefined, owner), 200, 'auto state');
+      const t = expect(await api('POST', '/api/tasks', {
+        type: 'deterministic', title: 'auto sandbox gorevi', spec: { note: 'a' },
+        testCmd: 'node --test', writes: ['src/'],
+      }, owner), 201, 'auto gorev').task;
+      expect(await api('POST', '/api/candidates', {
+        taskId: t.id, baseSha: st.room.repo.mainSha, files: { 'src/auto.txt': 'a' },
+      }, owner), 201, 'auto aday');
+      const c = expect(await api('POST', '/api/exec/claim', {}, runner.token), 200, 'auto claim').exec;
+      const m = expect(await api('POST', '/api/exec/submit', {
+        execId: c.id, fence: c.fence, result: { passed: true },
+      }, runner.token), 200, 'auto submit');
+      if (m.merged !== true) throw new Error('auto gate merge olmadı: ' + JSON.stringify(m));
+
+      const micro = /\[gate\] sandbox-probe microvm=(ok|untrusted|yok)/.exec(autoHub.log);
+      const dock = /\[gate\] sandbox-probe docker=(ok|untrusted|yok)/.exec(autoHub.log);
+      if (!micro) throw new Error('microvm probe satırı yok: ' + autoHub.log.slice(-800));
+      if (!dock) throw new Error('docker probe satırı yok: ' + autoHub.log.slice(-800));
+      const expected = micro[1] === 'ok' ? 'microvm' : dock[1] === 'ok' ? 'docker' : 'none';
+      const used = [...autoHub.log.matchAll(/\[gate\] sandbox=(docker|microvm|none) test=/g)].map((x) => x[1]);
+      if (!used.length) throw new Error('gate sandbox= log satırı yok');
+      const mismatch = used.find((mode) => mode !== expected);
+      if (mismatch) {
+        throw new Error('seçilen mod probe ile uyuşmuyor: microvm=' + micro[1] + ' docker=' + dock[1] +
+          ' beklenen=' + expected + ' kullanılan=' + mismatch);
+      }
+      const microLine = (/\[gate\] sandbox-probe microvm=[^\n]*/.exec(autoHub.log) || [''])[0];
+      const dockLine = (/\[gate\] sandbox-probe docker=[^\n]*/.exec(autoHub.log) || [''])[0];
+      probeDetail = microLine + ' | ' + dockLine + ' → sandbox=' + expected;
+
+      if (msbAvailable) {
+        // (b) explicit microvm: probe kanıtlamıyorsa Gate aday kodunu koşmaz, 409 verir.
+        const failDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-room-v7-fc-'));
+        const failHub = spawnHub({ GATE_SANDBOX: 'microvm', DATA_DIR: failDir });
+        try {
+          const fcInv = await waitFor(failHub, /BOOTSTRAP_INVITE (\S+)/);
+          const fcReady = await waitFor(failHub, /HUB_READY (\d+)/);
+          base = 'http://127.0.0.1:' + fcReady[1];
+          const fcOwner = expect(await api('POST', '/api/auth/login', { invite: fcInv[1], name: 'FailDeniz' }), 200, 'fc login').token;
+          expect(await api('POST', '/api/rooms', { name: 'fc oda' }, fcOwner), 201, 'fc oda');
+          const fcRunner = expect(await api('POST', '/api/runners', { runnerId: 'fc-r1' }, fcOwner), 201, 'fc runner');
+          const fcState = expect(await api('GET', '/api/state', undefined, fcOwner), 200, 'fc state');
+          const fcTask = expect(await api('POST', '/api/tasks', {
+            type: 'deterministic', title: 'fc sandbox gorevi', spec: { note: 'f' },
+            testCmd: 'node --test', writes: ['src/'],
+          }, fcOwner), 201, 'fc gorev').task;
+          const fcCand = expect(await api('POST', '/api/candidates', {
+            taskId: fcTask.id, baseSha: fcState.room.repo.mainSha, files: { 'src/fc.txt': 'f' },
+          }, fcOwner), 201, 'fc aday').candidate;
+          const fcClaim = expect(await api('POST', '/api/exec/claim', {}, fcRunner.token), 200, 'fc claim').exec;
+          const fc = await api('POST', '/api/exec/submit', {
+            execId: fcClaim.id, fence: fcClaim.fence, result: { passed: true },
+          }, fcRunner.token);
+          if (fc.status !== 409 || fc.body.reason !== 'sandbox-untrusted') {
+            throw new Error('explicit microvm fail-closed değil: ' + fc.status + ' ' + JSON.stringify(fc.body));
+          }
+          const fcOut = String((fc.body.gate && fc.body.gate.output) || '');
+          if (!/microvm/.test(fcOut)) throw new Error('fail-closed gerekçesi backend adını içermiyor: ' + fcOut);
+          const after = expect(await api('GET', '/api/state', undefined, fcOwner), 200, 'fc state');
+          const candRow = after.candidates.find((x) => x.id === fcCand.id);
+          if (!candRow || candRow.status !== 'rejected') throw new Error('fc aday rejected değil: ' + JSON.stringify(candRow));
+          const buildRow = after.builds.find((b) => b.candidateId === fcCand.id);
+          if (!buildRow || buildRow.state !== 'failed') throw new Error('fc build failed değil: ' + JSON.stringify(buildRow));
+          const taskRow = after.tasks.find((x) => x.id === fcTask.id);
+          if (taskRow.status === 'merged') throw new Error('fc görev merge edildi');
+          if (after.room.repo.mainSha !== fcState.room.repo.mainSha) throw new Error('fc main ilerledi');
+          failDetail = 'fail-closed 409 sandbox-untrusted, build failed, merge yok';
+        } finally {
+          try { failHub.kill('SIGTERM'); } catch {}
+          await sleep(200);
+          try { fs.rmSync(failDir, { recursive: true, force: true }); } catch {}
+        }
+
+        // (c) microVM plumbing yalnız güvenilen kodda: probe aday kodu dışarıda tutar.
+        const msbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-room-v7-msb-'));
+        const msbName = 'agent-room-demo-plumb-' + process.pid;
+        try {
+          fs.writeFileSync(path.join(msbDir, 'trusted.test.mjs'),
+            "import test from 'node:test';\nimport assert from 'node:assert';\ntest('trusted', () => assert.equal(1, 1));\n");
+          const msbOut = execFileSync('msb', [
+            'run', 'node:22-alpine', '--no-tty', '--no-net', '-n', msbName, '--timeout', '60s',
+            '-v', msbDir + ':/work', '--', 'sh', '-c', 'cd /work && node --test',
+          ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 });
+          if (!/# pass 1/.test(msbOut)) throw new Error('microvm plumbing pass yok: ' + msbOut.slice(-300));
+          plumbDetail = 'microvm plumbing pass 1 (trusted kod)';
+        } finally {
+          try { execFileSync('msb', ['rm', '-f', msbName], { stdio: 'ignore', timeout: 15000 }); } catch {}
+          try { fs.rmSync(msbDir, { recursive: true, force: true }); } catch {}
+        }
+      } else {
+        console.log('NOT: msb yok — microvm fail-closed ve plumbing alt-adımları atlandı');
+      }
+    } finally {
+      base = savedBase;
+      try { autoHub.kill('SIGTERM'); } catch {}
+      await sleep(200);
+      try { fs.rmSync(autoDir, { recursive: true, force: true }); } catch {}
+    }
+
+    return probeDetail + '; ' + failDetail + '; ' + plumbDetail;
   });
 
   console.log('');
