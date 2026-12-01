@@ -63,6 +63,13 @@ const GEOMETRY = {
   cone: () => new THREE.ConeGeometry(0.5, 1, 32),
 };
 
+const AXIS = {
+  x: new THREE.Vector3(1, 0, 0),
+  y: new THREE.Vector3(0, 1, 0),
+  z: new THREE.Vector3(0, 0, 1),
+};
+const movers = [];
+
 function addObject(object) {
   const make = GEOMETRY[object.kind];
   if (!make) return;
@@ -78,6 +85,15 @@ function addObject(object) {
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   scene.add(mesh);
+
+  if (object.motion) {
+    movers.push({
+      mesh,
+      motion: object.motion,
+      base: mesh.position.clone(),
+      baseRotation: mesh.rotation.clone(),
+    });
+  }
 
   const item = document.createElement('li');
   const dot = document.createElement('i');
@@ -144,7 +160,26 @@ function resize() {
 }
 window.addEventListener('resize', resize);
 
+const clock = new THREE.Clock();
+
+function animate(t) {
+  for (const mover of movers) {
+    const { mesh, motion, base, baseRotation } = mover;
+    if (motion.kind === 'orbit') {
+      const axis = AXIS[motion.axis] || AXIS.y;
+      mesh.position.copy(base).applyAxisAngle(axis, motion.speed * t);
+    } else if (motion.kind === 'spin') {
+      const axis = motion.axis || 'y';
+      mesh.rotation.set(baseRotation.x, baseRotation.y, baseRotation.z);
+      mesh.rotation[axis] += motion.speed * t;
+    } else if (motion.kind === 'bob') {
+      mesh.position.y = base.y + motion.amplitude * Math.sin(motion.speed * t);
+    }
+  }
+}
+
 function render() {
+  animate(clock.getElapsedTime());
   placeCamera();
   renderer.render(scene, camera);
   requestAnimationFrame(render);

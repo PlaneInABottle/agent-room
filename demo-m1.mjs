@@ -283,9 +283,9 @@ async function main() {
 
     const templates = [
       { id: 'kutu-kirmizi', kind: 'box', position: [-2.6, 0.5, -2.2], scale: [1, 1, 1], color: '#e63946', rotation: [0, 0.35, 0] },
-      { id: 'kure-mavi', kind: 'sphere', position: [2.4, 0.75, -1.8], scale: [1, 1, 1], color: '#457b9d', rotation: [0, 0, 0] },
-      { id: 'koni-sari', kind: 'cone', position: [0, 0.95, 0.2], scale: [1.1, 1.9, 1.1], color: '#e9c46a', rotation: [0, 0, 0] },
-      { id: 'kutu-yesil', kind: 'box', position: [3, 0.6, 2.4], scale: [1.2, 1.2, 1.2], color: '#2a9d8f', rotation: [0, -0.4, 0] },
+      { id: 'kure-mavi', kind: 'sphere', position: [2.4, 0.75, -1.8], scale: [1, 1, 1], color: '#457b9d', rotation: [0, 0, 0], motion: { kind: 'orbit', radius: 3, speed: 0.8 } },
+      { id: 'koni-sari', kind: 'cone', position: [0, 0.95, 0.2], scale: [1.1, 1.9, 1.1], color: '#e9c46a', rotation: [0, 0, 0], motion: { kind: 'spin', speed: 1.5 } },
+      { id: 'kutu-yesil', kind: 'box', position: [3, 0.6, 2.4], scale: [1.2, 1.2, 1.2], color: '#2a9d8f', rotation: [0, -0.4, 0], motion: { kind: 'bob', amplitude: 0.8, speed: 2 } },
       { id: 'kure-mor', kind: 'sphere', position: [-3, 0.55, 2.6], scale: [0.9, 0.9, 0.9], color: '#6d597a', rotation: [0, 0, 0] },
       { id: 'kutu-turuncu', kind: 'box', position: [0.6, 0.4, 3.2], scale: [0.8, 0.8, 0.8], color: '#f4a261', rotation: [0, 0.2, 0] },
     ];
@@ -834,6 +834,28 @@ async function main() {
     const state = await getState();
     if (scene.mainSha !== state.room.repo.mainSha) throw new Error('scene sha ' + scene.mainSha);
 
+    const expectedMotion = {
+      'kure-mavi': { kind: 'orbit', radius: 3, speed: 0.8 },
+      'koni-sari': { kind: 'spin', speed: 1.5 },
+      'kutu-yesil': { kind: 'bob', amplitude: 0.8, speed: 2 },
+    };
+    const motionObjects = scene.objects.filter((object) => object.motion);
+    if (motionObjects.length !== 3) throw new Error('motion obje ' + motionObjects.length + ' ≠ 3');
+    for (const [id, expected] of Object.entries(expectedMotion)) {
+      const object = scene.objects.find((item) => item.id === id);
+      if (!object) throw new Error('motion obje yok: ' + id);
+      const motion = object.motion || {};
+      if (motion.kind !== expected.kind) throw new Error(id + ' motion.kind ' + motion.kind + ' ≠ ' + expected.kind);
+      for (const [key, value] of Object.entries(expected)) {
+        if (motion[key] !== value) throw new Error(id + ' motion.' + key + ' ' + motion[key] + ' ≠ ' + value);
+      }
+    }
+    for (const object of scene.objects) {
+      if (!expectedMotion[object.id] && object.motion !== undefined) {
+        throw new Error('beklenmeyen motion: ' + object.id);
+      }
+    }
+
     const indexRes = await fetch(vitrinBase + '/');
     const html = await indexRes.text();
     if (indexRes.status !== 200 || !html.includes('Sahne Vitrini')) throw new Error('vitrin index HTTP ' + indexRes.status);
@@ -843,7 +865,8 @@ async function main() {
     if (vendorRes.status !== 200 || vendor.length < 100000) throw new Error('three.js vendor ' + vendorRes.status + '/' + vendor.length);
     if (Number(VITRIN_PORT) === hubPort) throw new Error('vitrin ve hub aynı portta');
 
-    return '8788 ayrı origin, scene 10 obje = repo 10, three.js ' + Math.round(vendor.length / 1024) + ' KB, CSP tam';
+    return '8788 ayrı origin, scene 10 obje = repo 10, motion 3/3 (orbit+spin+bob), three.js ' +
+      Math.round(vendor.length / 1024) + ' KB, CSP tam';
   });
 
   await step(9, 'sahne: en yeni olmayan merge geri alınır, scene.json yeniden üretilir', async () => {

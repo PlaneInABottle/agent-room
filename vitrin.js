@@ -105,6 +105,11 @@ const server = http.createServer((req, res) => {
   }
 });
 
+// hub.js ile aynı ders: proxy (veya tarayıcı) ölü keep-alive soketine istek yazıp
+// isteği havuzda asılı bırakır; Node'un 5 sn varsayılanı bunu üretir.
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
+
 server.listen(PORT, () => {
   const { port } = server.address();
   console.log('[vitrin] ' + (repoPath || '(repo yok)') + ' — http://localhost:' + port);

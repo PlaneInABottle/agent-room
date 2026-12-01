@@ -16,6 +16,34 @@ function isVec3(value) {
   return Array.isArray(value) && value.length === 3 && value.every((n) => Number.isFinite(n));
 }
 
+const MOTION_AXES = ['x', 'y', 'z'];
+
+function isNumberBetween(value, min, max) {
+  return Number.isFinite(value) && value >= min && value <= max;
+}
+
+// Hareket sözleşmesi: motion yoksa obje statiktir; varsa tam olarak bir tür.
+export function validateMotion(motion) {
+  if (motion === undefined) return [];
+  if (!motion || typeof motion !== 'object' || Array.isArray(motion)) return ['motion bir nesne olmalı'];
+  const errors = [];
+  const axis = motion.axis === undefined ? 'y' : motion.axis;
+  if (motion.kind === 'orbit') {
+    if (!isNumberBetween(motion.radius, 1, 20)) errors.push('motion.radius 1-20 arası olmalı');
+    if (!isNumberBetween(motion.speed, -10, 10)) errors.push('motion.speed -10..10 arası olmalı');
+    if (!MOTION_AXES.includes(axis)) errors.push('motion.axis x|y|z olmalı');
+  } else if (motion.kind === 'spin') {
+    if (!isNumberBetween(motion.speed, -10, 10)) errors.push('motion.speed -10..10 arası olmalı');
+    if (!MOTION_AXES.includes(axis)) errors.push('motion.axis x|y|z olmalı');
+  } else if (motion.kind === 'bob') {
+    if (!isNumberBetween(motion.amplitude, 0.1, 5)) errors.push('motion.amplitude 0.1-5 arası olmalı');
+    if (!isNumberBetween(motion.speed, -10, 10)) errors.push('motion.speed -10..10 arası olmalı');
+  } else {
+    errors.push('motion.kind orbit|spin|bob olmalı');
+  }
+  return errors;
+}
+
 export function validateObject(object, expectedId = null) {
   const errors = [];
   if (!object || typeof object !== 'object' || Array.isArray(object)) return ['obje bir nesne değil'];
@@ -40,6 +68,7 @@ export function validateObject(object, expectedId = null) {
   } else if (!PALETTE.includes(object.color.toLowerCase())) {
     errors.push('color palet dışında');
   }
+  errors.push(...validateMotion(object.motion));
   return errors;
 }
 
