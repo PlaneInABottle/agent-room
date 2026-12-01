@@ -493,6 +493,11 @@
       if (task.testCmd) meta.appendChild(node('span', 'mono', 'test: ' + task.testCmd));
       if (task.writes) meta.appendChild(node('span', 'mono', 'yazar: ' + task.writes.join(', ')));
       if (task.deadlineAt) meta.appendChild(node('span', '', 'bitiş: ' + formatClock(task.deadlineAt)));
+      var build = (state.builds || []).find(function (item) { return item.taskId === task.id; });
+      if (build) {
+        var secs = build.durationMs ? (build.durationMs / 1000).toFixed(1) + ' sn' : '—';
+        meta.appendChild(node('span', 'mono', 'son build: ' + build.state + ' · ' + secs));
+      }
       card.appendChild(meta);
       var canManage = token && me && (me.role === 'owner' || me.role === 'maintainer');
       if (canManage && (task.status === 'open' || task.status === 'running' || task.status === 'review' || task.status === 'blocked_approval')) {
