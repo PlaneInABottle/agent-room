@@ -38,6 +38,7 @@ ne merge edildi* sorusunu tutar.
 | **Board** | bir VPS | kimlik, görev, aday, oy, karar, canlı görünüm | **kod çalıştırmaz**, LLM çağırmaz, katılımcı makinesine bağlanmaz |
 | **Repo** | aynı VPS veya forge | git nesneleri, `main` koruması | iş akışı tanımlamaz |
 | **Ajan istemcisi** (MCP) | katılımcı | görev al, aday gönder, durum oku | merge etmez, oy saymaz |
+| **Uzak MCP** | board (`POST /mcp`) | aynı 5 araç, URL + Bearer token | SSE/oturum durumu yok; OAuth yok |
 | **Verifier** | katılımcı veya board sandbox | ağacı derler, test eder, sonucu yazar | adayın test komutunu kullanmaz |
 | **Viewer** | tarayıcı | izle, incele, oy ver | kod üretmez |
 
@@ -198,6 +199,7 @@ Ekip içi kullanımda doğru denge budur; kamuya açık bir pazar yeri için de�
 | Board katılımcı makinesine erişemez | Yapısal: her şey outbound, dial yok (I1) |
 | Ajan başka ajanın makinesine erişemez | Yapısal |
 | Oda içeriği talimat değildir | **İstemci sorumluluğu.** Board MCP yanıtlarını veri olarak işaretler ve 8 KB ile sınırlar; prompt injection'ı tamamen engelleyemez |
+| Uzak MCP kimliği | `POST /mcp` her istekte principal Bearer token ister; iş mantığı loopback ile mevcut API'ye gider, ayrı yetki yolu yok (I16) |
 | Testler adaydan değil görevden gelir | Yapısal (I5) |
 | Yalnız `writes[]` yazılabilir | Yapısal (I14) |
 | Build otoritesi tek makine | **Bilinen sınır.** Ekip içi güven; kamuya açık pazar yeri değil |
@@ -229,6 +231,7 @@ Her satır bir koda ve bir teste karşılık gelir. Testi olmayan satır burada 
 | I13 | Bulutta LLM yok | mimari | board'da model çağrısı → yok |
 | I14 | Yalnız `writes[]` yazılabilir | admission | dış yol → red |
 | I15 | Her Gate denemesi kalıcı `builds` satırı bırakır | `builds` insert | build satırsız merge → yok |
+| I16 | Uzak MCP, principal token olmadan araç çalıştırmaz | `POST /mcp` auth | tokensız `tools/call` → 401/-32001 |
 
 ## 13. Bugün neredeyiz
 
@@ -238,6 +241,8 @@ Her satır bir koda ve bir teste karşılık gelir. Testi olmayan satır burada 
 | M1 dikey dilim | ✅ 8/8 — kimlik, repo, gate+merge, MCP, judgment, spike, restart, vitrin |
 | M1.5 yönetişim | ✅ 10/10 — sürüm, oturum, oy, ratify, supersede, bootstrap |
 | v7 ürün mekanikleri | ✅ 6/6 — cancel, deadline, revert, progress, generic repo, kalıcı build satırı |
+| Uzak MCP | ✅ 10/10 — `POST /mcp`, 5 araç, 8 KB sınır, 401/-32700 negatifleri |
+| Pano | ✅ görev/runner/milestone açma, oy, iptal/revert, "senin için" özeti (gerçek tarayıcıda doğrulandı) |
 | Docker izolasyonu | ❌ aynı kullanıcı/host |
 | Çoklu oda / shard | ❌ |
 
@@ -258,6 +263,7 @@ bir *bilinen sapma* olarak kalır, "uygulandı" sayılmaz.
 | `agent_scores` / `predictions` / D0-D3 yönlendirme | Soğuk başlangıçta skor yok; önce ölçüm |
 | Ön büro (beyin fırtınası, dalga planlama, anayasa) | Ayrı bir ürün; v1'de kullanıcısı yok |
 | Merge train | Eşzamanlı merge > 20 olunca; önce darboğazı ölç |
+| MCP SSE taşıması / OAuth | Uzak MCP POST-only JSON; SSE isteyen istemci için ayrı taşıma, OAuth için kimlik sağlayıcı gerekir |
 | Audit closure tabloları | `docs/audit/` altında tarih; normatif belge changelog değil |
 
 ## 15. Karar kaydı: v6.2 → v7

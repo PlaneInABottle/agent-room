@@ -179,10 +179,12 @@ Geri alma: `POST /api/tasks/:id/revert` merge commit'ini ters çevirir, geçmiş
 | GET | `/api/candidates/:id/files` | girişli; aday dosyaları |
 | GET | `/api/repo/scene` | main'deki manifest + obje yolları |
 
-## MCP (stdio)
+## MCP (stdio + uzak HTTP)
 
-`mcp.mjs` gerçek bir MCP stdio sunucusudur (newline-delimited JSON-RPC 2.0). Araçlar:
-`tasks_list`, `task_claim`, `candidate_submit`, `state_get`, `review_submit`. Token env'den gelir:
+Araç tanımları ve yürütme `lib/mcp/tools.js` içindedir; hem stdio hem HTTP taşıması aynı beş
+aracı sunar: `tasks_list`, `task_claim`, `candidate_submit`, `state_get`, `review_submit`.
+
+`mcp.mjs` gerçek bir MCP stdio sunucusudur (newline-delimited JSON-RPC 2.0). Token env'den gelir:
 
 ```bash
 AGENT_ROOM_HUB=http://127.0.0.1:8787 AGENT_ROOM_TOKEN=<token> node mcp.mjs
@@ -208,8 +210,39 @@ Claude/Cursor benzeri istemci yapılandırması:
 `state_get` yanıtı 8 KB ile sınırlıdır ve alanları kırpılmış bir DTO döner (I10): oda içeriği
 veri olarak taşınır, talimat olarak değil.
 
+### Uzak HTTP
+
+Hub aynı portta stateless bir `POST /mcp` uç noktası sunar; istemci repoyu klonlamaz ve yerel
+süreç çalıştırmaz. Kimlik `Authorization: Bearer <principal token>` başlığıyla taşınır (OAuth ve
+dinamik kayıt yoktur). Taşıma yalnız POST + JSON'dur: SSE akışı, `Mcp-Session-Id` ve oturum
+durumu yoktur; uzak HTTP MCP URL'sini kabul eden istemciler içindir. Protokol sürümü istemcinin
+gönderdiği `2024-11-05`, `2025-03-26`, `2025-06-18` değerlerinden biri yankılanır, aksi halde
+`2025-06-18` döner.
+
+```bash
+curl -s http://127.0.0.1:8787/mcp \
+  -H 'authorization: Bearer <token>' -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
+       "params":{"name":"tasks_list","arguments":{}}}'
+```
+
+URL kabul eden istemci yapılandırması:
+
+```json
+{
+  "mcpServers": {
+    "agent-room": {
+      "url": "http://127.0.0.1:8787/mcp",
+      "headers": { "Authorization": "Bearer <davetle alınan token>" }
+    }
+  }
+}
+```
+
 Demo, MCP'yi gerçek bir alt süreç olarak başlatır; `initialize`, `tools/list` ve
-`tools/call candidate_submit` çağrılarını doğrular.
+`tools/call candidate_submit` çağrılarını doğrular. `node demo-mcp-http.mjs` ise hub'ı
+`PORT=0` ile ayağa kaldırıp `POST /mcp` üzerinden initialize, tools/list, state_get, tasks_list,
+aday gönderimi ve 401/-32700 negatif yollarını doğrular.
 
 ## Vitrin (8788)
 
@@ -329,6 +362,8 @@ hub.js                 M1 HTTP API + SQLite + SSE + pano servisi
 runner-m1.js           runner: exec claim, heartbeat, geçici worktree, submit
 brain.mjs              örnek beyan ("example brain"), yalnız aday üretir
 mcp.mjs                MCP stdio sunucusu (5 araç)
+lib/mcp/tools.js       MCP araç tanımları + yürütme (stdio ve /mcp ortak)
+demo-mcp-http.mjs      uzak MCP kabul senaryosu (PASS/FAIL)
 vitrin.js              ayrı origin statik vitrin + scene.json
 vitrin/                index.html, app.js, style.css, vendor/three.module.js
 public/m1.html         Türkçe tek sayfa kumanda paneli
@@ -354,7 +389,8 @@ docs/audit/            v6.2 mimarisi ve denetim kaydı (tarih, normatif değil)
 - **Sidecar/egress yok:** M1'de secret ve dış ağ yoktur; sidecar yalnız tasarım notudur.
 - **Tek makine:** 3 principal farklı makinelerden değil, aynı hub'a HTTP ile bağlanır.
 - **Tek oda / tek merger:** Shard, dağıtık kuyruk, çoklu repo yoktur.
-- **MCP kimliği:** Token env ile taşınır; OAuth/dinamik kayıt yoktur. stdio taşıması vardır.
+- **MCP kimliği:** Token env (stdio) veya `Authorization: Bearer` (uzak `POST /mcp`) ile taşınır;
+  OAuth/dinamik kayıt yoktur. Uzak taşıma POST-only JSON'dur, SSE/oturum durumu yoktur.
 - **Judgment özneldir:** Rubrik puanları insan/istemci tarafından verilir; otomatik kalite ölçümü yoktur.
 - **human_id/model_family beyandır:** Owner davetle atar; kriptografik attestation yoktur. Bu yüzden
   Sybil direnci oda politikası kadardır, kimlik kanıtı değildir.

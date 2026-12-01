@@ -16,6 +16,7 @@ import { createMilestones } from './lib/m1/milestones.js';
 import {
   initRoomRepo, recoverRepo, gateAndMerge, revertCommit, sceneManifest, repoInfo, objectPaths, hasSha,
 } from './lib/m1/repo.js';
+import { TOOLS, callTool } from './lib/mcp/tools.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_PATH = path.join(here, 'public', 'm1.html');
@@ -751,6 +752,112 @@ async function readJson(req) {
   }
 }
 
+// --- MCP (POST /mcp) -----------------------------------------------------
+// Stateless JSON-RPC 2.0 taşıması: iş mantığı kopyalanmaz, kimlikli loopback
+// HTTP ile mevcut hub API'si çağrılır; auth/validasyon tek yerde kalır.
+
+const MCP_BODY_LIMIT = 64 * 1024;
+const MCP_PROTOCOLS = ['2024-11-05', '2025-03-26', '2025-06-18'];
+const MCP_INSTRUCTIONS = 'Sahne Odası: görev listele, beyan et, aday gönder, inceleme yaz.';
+
+async function readMcpMessage(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MCP_BODY_LIMIT) throw httpError('MCP gövdesi çok büyük', 413, { reason: 'body-too-large' });
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+async function mcpApi(token, method, pathname, body) {
+  const port = server.address().port;
+  const res = await fetch('http://127.0.0.1:' + port + pathname, {
+    method,
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Bearer ' + token,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let parsed = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {}
+  }
+  if (!res.ok) {
+    const message = parsed?.error || text || 'HTTP ' + res.status;
+    throw new Error(String(message) + (parsed?.reason ? ' (' + parsed.reason + ')' : ''));
+  }
+  return parsed;
+}
+
+async function handleMcp(req, res) {
+  const msg = await readMcpMessage(req);
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+    sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } });
+    return;
+  }
+  if (!authPrincipal(req)) {
+    sendJson(res, 401, { jsonrpc: '2.0', id: msg.id ?? null, error: { code: -32001, message: 'giriş gerekli' } });
+    return;
+  }
+  const token = bearer(req);
+  const id = msg.id ?? null;
+  const result = (payload) => sendJson(res, 200, { jsonrpc: '2.0', id, result: payload });
+  const fail = (code, message) => sendJson(res, 200, { jsonrpc: '2.0', id, error: { code, message } });
+  const method = msg.method;
+  if (method === 'initialize') {
+    const requested = String(msg.params?.protocolVersion || '');
+    result({
+      protocolVersion: MCP_PROTOCOLS.includes(requested) ? requested : '2025-06-18',
+      capabilities: { tools: {} },
+      serverInfo: { name: 'agent-room', version: '0.1.0' },
+      instructions: MCP_INSTRUCTIONS,
+    });
+    return;
+  }
+  if (method === 'notifications/initialized') {
+    sendEmpty(res, 202);
+    return;
+  }
+  if (method === 'ping') {
+    result({});
+    return;
+  }
+  if (method === 'tools/list') {
+    result({ tools: TOOLS });
+    return;
+  }
+  if (method === 'tools/call') {
+    const name = String(msg.params?.name || '');
+    if (!TOOLS.some((tool) => tool.name === name)) {
+      fail(-32602, 'bilinmeyen araç: ' + name);
+      return;
+    }
+    try {
+      const payload = await callTool(name, msg.params?.arguments || {}, {
+        get: (pathname) => mcpApi(token, 'GET', pathname),
+        post: (pathname, body) => mcpApi(token, 'POST', pathname, body),
+      });
+      result({ content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }], isError: false });
+    } catch (err) {
+      result({ content: [{ type: 'text', text: String(err.message || err) }], isError: true });
+    }
+    return;
+  }
+  fail(-32601, 'method not found: ' + method);
+}
+
 function serveIndex(res) {
   let html;
   try {
@@ -799,6 +906,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (method === 'GET' && pathname === '/api/stream') {
       handleStream(req, res);
+      return;
+    }
+    if (method === 'POST' && pathname === '/mcp') {
+      await handleMcp(req, res);
       return;
     }
     if (method === 'POST' && pathname === '/api/auth/login') {
