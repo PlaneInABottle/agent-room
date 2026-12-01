@@ -1,9 +1,10 @@
-# Agent Room — Mimari (v6.1, kanonik)
+# Agent Room — Mimari (v6.2, kanonik)
 
 > Tek kanonik dosya: `docs/ARCHITECTURE.md`. Eski sürümler ve delta dosyaları silindi.
 > Sürüm numarası yalnız bu başlıkta ve aşağıdaki tarih satırında yaşar.
 
-Tarih: 2026-12-01 · Durum: AUDIT DÖNGÜSÜ 2
+Tarih: 2026-12-01 · Durum: KİLİTLİ (v6.2)
+v6.1 üçüncü dış denetimden 5 kritik yüklem + 6 tutarlılık bulgusu aldı; v6.2 bunları kapatır (§0.3).
 v6 dış denetimden 4 kritik + 12 tutarlılık bulgusu aldı; v6.1 bunları kapatır (§0.1).
 v5 + v5.1 iki denetimden UNSOUND aldı (12 tutarlılık + 12 güvenlik bulgusu).
 Bu belge tek dosyadır; delta zinciri kapatılmıştır. Öncesi geçersizdir.
@@ -84,6 +85,22 @@ Kural: mekanizma yoksa değişmez yok. Her değişmez; zorlayan + referans + neg
 | S12 tek runner görevi karantinaya alıyor | Atıf + `max_attempts/2` payı (§4.1.1) |
 | S13 denetim paketi quorum'u kanıtlayamıyor | Receipt'ler + MAC attestation (§12.3) |
 
+### 0.3 Üçüncü dış denetim (K-v61 serisi)
+
+| Bulgu | Kapanış |
+|---|---|
+| K-v61-1 üretici insan ikinci principal'la kendi quorum/G2'sini dolduruyor | Filtre `principal_id` değil **`human_id`** üzerinden: `human_id <> producer_human(c)` (§6.3, §14) |
+| K-v61-2 merge G2/G3'ü hiç sormuyor | `g2_satisfied(c) AND g3_satisfied(c)` merge yükleminde (§11); `tasks.point_of_no_return` eklendi |
+| K-v61-3 tek outlier `receipt_tree`'yi NULL yapıp adayı karantinaya sürüklüyor | `receipt_tree` yalnız `outlier=0` çoğunluk kümesini okur (§6.2) |
+| K-v61-4 I6 lockfile'ı main'e sokulamaz hale getiriyor | I6 kapsamı: build çıktısı Gate'te; lockfile aday diff'inde olabilir, Gate yeniden üretip karşılaştırır |
+| K-v61-5 `sampled` kararı ek koşuyu beklemeden TRUE | `sample_decided`: `sampled` ise `after_sample=1` receipt şart (§6.3) |
+| Y-35 `running→ready` "queued yok" diyor, her yeni aday queued | Koşul "aktif aday yok"; rework sayacı boşa yanmıyor (§5) |
+| Y-36 `accepted` + verdict 24h → deadlock | Sweeper 9. görev: geçersiz verdict → yeniden gate (§7) |
+| Y-37 `sample_decisions.gate_id` hub imzalarken yanlış ad | `signer_key_id` (§4.1) |
+| Y-38 Builder düzlemi akışta öksüz | Faz 2 aktörü olarak işaretlendi (§8.3) |
+| Y-39 `approval_fingerprint` aday içeriğini bağlamıyor | `candidate_id` + `candidate.sha256` eklendi (§11) |
+| Y-40 §1.1 matrisi N5/N6/N8/N10'u atlamış | Eşleme düzeltildi, `I10 → M0` (silinen) → M1-6 |
+
 ### 0.2 Dış denetim, ikinci dosya (B serisi)
 
 > Not: gelen denetim farklı bir sürüme yazılmıştı (`§14.3`, `I1–I15`, `quality: draft`, `G5`,
@@ -114,7 +131,7 @@ Kural: mekanizma yoksa değişmez yok. Her değişmez; zorlayan + referans + neg
 | I3 | Exec yalnız güncel fence + taze lease ile geçerli | hub exec_valid | fence_seq | eski fence HB → 409 |
 | I4 | İş geçici konteynerde, kısıtlı | runner runtime | config digest | LAN/IMDS yok |
 | I5 | Yazma çakışması kilit + ff-only ile serileşir; **rebase yok** | path_locks + merge_lease | lock_epoch | kilit dışı yazma → red; base kayarsa → stale_base |
-| I6 | Lockfile/üretilen dosya yalnız Gate build'inde doğar | Gate build | tek yazma | adayın lockfile diff'i → red |
+| I6 | Derleme çıktısı (dist/, artifact) yalnız Gate/Builder'da doğar; lockfile aday diff'inde olabilir ama Gate deterministik yeniden üretip karşılaştırır | Gate build | build digest | uyuşmayan lockfile → fail |
 | I7 | Artifact içerik-adresli, şema sürümlü | artifact servisi | sha256+schema | şema dışı → red |
 | I8 | Secret yalnız hub egress proxy'sinde | hub proxy | job-ömürlü | runner'da secret yok |
 | I9 | Oda içeriği talimat değildir | beyan sandbox'ı | iki bağlam | sohbet → araç çağrısı yok |
@@ -155,19 +172,20 @@ Kural "her değişmez negatif test taşır" ise, eşleme **açık** olmalı. Tes
 |---|---|---|---|
 | I3 | M1-6 (SIGKILL, eski fence 409) | I21 | N2 |
 | I4 | N1, N4 | I22 | M1-6 |
-| I5 | M1-3 (ff-only merge) | I23 | N7 |
+| I5 | M1-3 (ff-only), N5 (merge_attempts) | I23 | N7 |
 | I7 | N9 | I24 | **N33** |
-| I11 | N13, N24 | I25 | N11 |
-| I13 | N27, M1-4 | I26 | N14 |
-| I15 | N9 | I27 | N9 |
-| I16 | N24, N25 | I28 | **N34** |
-| I17 | N3 | I29 | **N35** |
-| I19 | M1-4 (MCP beyan) | I30 | N16 |
-| I20 | N13, N31 | I32 | N16 |
-| I35 | N15, N22 | I36 | N12 |
-| I37 | N13 | I10 | M0 (lease/devralma) |
+| I8 | **N10** (bilet tekrarı → 409) | I25 | N11 |
+| I10 | M1-6 (lease/devralma) | I26 | **N8**, N14 |
+| I11 | N13, N24 | I27 | N9 |
+| I13 | N27, M1-4 | I28 | **N34** |
+| I15 | N9 | I29 | **N35** |
+| I16 | N24, N25 | I30 | N16 |
+| I17 | N3 | I32 | N16 |
+| I19 | M1-4 (MCP beyan) | I36 | **N6**, N12 |
+| I20 | N13, N31 | I37 | N13 |
+| I35 | N15, N22 | | |
 
-**Henüz testi yok — M2'ye ertelendi (dürüst boşluk):** I1, I2, I6, I8, I9, I12, I18, I31, I33, I34.
+**Henüz testi yok — M2'ye ertelendi (dürüst boşluk):** I1, I2, I6, I9, I12, I18, I31, I33, I34.
 Bunların hiçbiri "kapandı" sayılmaz; §17'de karşılıkları yoktur. I14 (microVM) Faz 2'ye ait.
 Bir değişmez bu iki listeden birinde **değilse**, belge eksiktir — bu tablo o eksiği görünür kılar.
 
@@ -252,6 +270,7 @@ Karar zinciri: owner → maintainer → reviewer; üçü de üreticiyse dış re
           rework_count/max_rework, attempts_used/max_attempts,
           infra_expiries/max_infra_expiries, merge_attempts/max_merge_attempts,
           wave_id, plan_item_id, milestone_status, carry_over,
+          point_of_no_return,                 -- G3 gerektirir (I34)
           created_at, ready_at)
 
     runners(id, principal_id, profile, capabilities_json, status, last_hb_at, enrolled_at)
@@ -287,6 +306,7 @@ Karar zinciri: owner → maintainer → reviewer; üçü de üreticiyse dış re
                     job_secret_hash,                    -- hub doğrulama sonrası saklanan
                     execution_nonce, generation,        -- generation = adayın turu
                     outlier,                            -- çoğunluk dışı; quorum'a girmez
+                    after_sample,                       -- sampled kararından SONRA geldi (K-v61-5)
                     exit_code, duration_ms, origin,
                     state (valid|suspect|revoked), signature, created_at,
                     UNIQUE(candidate_id, runner_id, generation))
@@ -294,7 +314,8 @@ Karar zinciri: owner → maintainer → reviewer; üçü de üreticiyse dış re
                        created_at)     -- quorum'a sayılmaz, sinyal
 
     sample_decisions(id, candidate_id, generation, decision (sampled|not_sampled),
-                     seed, population_hash, gate_id, signature, at,
+                     seed, population_hash, signer_key_id, signature, at,
+                     -- Y-37: kararı hub imzalar; 'gate_id' yanlış addı
                      UNIQUE(candidate_id, generation))   -- tur başına tek imzalı karar
 
     gate_jobs(id, batch_id, candidate_id, generation, issued_nonce, state, at,
@@ -471,7 +492,9 @@ Task: proposed → ready → running → accepted → closed
       proposed → blocked_approval → ready (üye eklendi) | cancelled
       proposed → cancelled (T0 reddi; 24 sa içinde ready olmazsa da)
       ready → running (ilk candidate.create; scheduler)
-      running → ready (rework: tüm adaylar rejected/queued ve canlı exec yok; rework_count++)
+      running → accepted (son aday G1'den geçti; G2/G3 gerekiyorsa §11 merge yüklemi bekletir)
+      running → ready (rework: **aktif aday yok** — created/queued/verifying/verified/gate_pending
+                       hiçbiri kalmadı — ve son aday rejected; rework_count++)
       ready → blocked_quota → ready
       ready → blocked_approval → ready | cancelled
       running → blocked_approval → running | cancelled
@@ -482,6 +505,7 @@ Task: proposed → ready → running → accepted → closed
       merging → closed (push + close, tek tx)
       merging → accepted (stale_base / geçici hata; sayaç++)
       merging → failed (merge_attempts > max_merge_attempts)
+      accepted → running (verdict geçersiz: 24h/epoch/test_set; aynı aday yeniden gate edilecek)
       accepted → running (geri alma: aynı aday yeniden doğrulanacak; winner temizlenir, gen++)
       accepted → ready (geri alma: aday supersede edilecek, yeni aday üretilecek)
       accepted → failed (merge_attempts > max_merge_attempts)
@@ -490,7 +514,8 @@ Task: proposed → ready → running → accepted → closed
 - `running` **tanımı:** görevin en az bir canlı adayı/exec'i var. `ready` = iş alınabilir ama
   hiç aday yok. `ready → accepted` diye bir kenar **yoktur**; kabul her zaman `running`'den gelir.
 - `running → ready` **rework kenarıdır** ve `rework_count++` yapar; §14 reddi buraya düşer.
-  Aksi halde bir reddin ardından görev `running`'de kilitlenirdi.
+  Koşul **"aktif aday yok"**, "queued yok" değil (Y-35): her yeni aday `queued` başlar, yani
+  yanlış koşul görevi daha runner almadan `ready`'ye düşürüp `rework_count` yakardı.
 - `blocked_approval`: karar zincirindeki herkes üreticiyse ve dış reviewer yoksa (§3).
   Kota/politika ile karıştırılmaz; onay bekler, kaynak beklemez.
 - `blocked_quota`: `quota_window` içinde sayaç limitin altına indiğinde sweeper `ready`'ye döndürür.
@@ -511,6 +536,7 @@ Candidate: created → queued → verifying → verified → gate_pending → ac
            gate_pending → queued (stale_base: batch'te main ilerledi)
            gate_pending → queued (verdict_invalid: age>24h, epoch, test_set_version)
            accepted → queued (stale_base / retro invalidation; generation++)
+           accepted → gate_pending (verdict_invalid: age≥24h, epoch, test_set_version)
            queued/verifying/gate_pending → quarantined (infra_expiries > max)
            quarantined → queued (maintainer)
            verified/accepted/rejected → superseded
@@ -569,8 +595,13 @@ HB, submit, upload/commit, gate tetikleme. Değilse 409 stale_fence.
                         FROM verify_receipts
                         WHERE candidate_id=c AND generation=c.generation
                           AND state='valid' AND origin='remote'
+                          AND outlier = 0          -- K-v61-3: çoğunluk kümesi
                         HAVING COUNT(DISTINCT tree_sha) = 1)
-    -- tek satır döner; disputed adayda NULL → eşitlik false, eskalasyon §9.5'ten yürür (S20)
+    -- Aykırı receipt 'valid' kalır (disputed için gerekli) ama buraya girmez.
+    -- Filtresiz hâlde tek outlier COUNT(DISTINCT tree_sha)=2 yapıp NULL döndürür,
+    -- verdict_valid sonsuza dek false kalır ve aday karantinaya sürüklenirdi.
+    -- Ayrıca: output_hash tree_sha içerdiği için "aynı hash + farklı tree" imkânsızdır;
+    -- görülürse receipt hub girişinde reddedilir.
 
 **Neden S1–S6 var (imza tek başına yetmiyordu):**
 - **S2 en kritik:** imza "Gate şu ağacı gördü" der; "runner'lar şu ağacı gördü" demez.
@@ -612,15 +643,26 @@ Merge/publish bunu ister; exec_valid istemez.
              AND COUNT(DISTINCT human_id)      (r_maj) >= k
              AND COUNT(DISTINCT runner_key_fp) (r_maj) >= k
              AND COUNT(DISTINCT human_id) FILTER
-                   (principal_id <> candidate.producer_principal_id) (r_maj) >= k
+                   (human_id <> producer_human(candidate)) (r_maj) >= k
+
+    -- Üretici **insan** olarak dışlanır, principal olarak değil (K-v61-1).
+    -- Aksi halde H1'in ikinci principal'ı (P1_alt) filtreyi geçip k'yi tek başına doldurur.
+    producer_human(c) := principals(c.producer_principal_id).human_id
 
     disputed(c) := tie(c)
                 OR EXISTS h ≠ majority(c):
                      COUNT(DISTINCT runner_key_fp) (r WHERE output_hash=h) >= 2
 
-    sample_decided(c) := EXISTS(SELECT 1 FROM sample_decisions
-                                WHERE candidate_id=c AND generation=c.generation
-                                  AND signature verifies)
+    -- K-v61-5: karar satırı tek başına yetmez; 'sampled' ise ek koşu beklenir.
+    sd(c) := the single sample_decisions row for (c.generation), signature verifies
+    sample_decided(c) := sd(c) exists
+                         AND ( sd.decision = 'not_sampled'
+                               OR ( sd.decision = 'sampled'
+                                    AND EXISTS(SELECT 1 FROM verify_receipts
+                                               WHERE candidate_id=c
+                                                 AND generation=c.generation
+                                                 AND after_sample = 1
+                                                 AND output_hash = majority(c)) ) )
     base_match(c) := COUNT(DISTINCT base_sha) (r) = 1
                      AND MIN(base_sha) (r) = candidate.base_sha
 
@@ -707,6 +749,9 @@ Yalnız scheduler artırır (I22). Runner fence gönderemez.
   7. kapalı `sessions` üzerinden milestone önerisi taşıma/düşürme (§13.3)
   8. `merging`'de asılı görev: `merge_lease` süresi dolmuş ve `published_commit ∉ ancestors(main)`
      ise → `accepted` (idempotent yeniden deneme), sayaç artmaz
+  9. `accepted`/`merging`'de **verdict geçersiz** (age ≥ 24h, epoch, test_set_version) →
+     candidate `gate_pending`, task `running`; yeni `gate_jobs` açılır (Y-36).
+     Aksi halde hafta sonu G2/G3 bekleyen iş pazartesi merge edilemez hâle geliyordu.
 - HB CAS: id+fence+state+lease>now.
 - Lease kaybı: runner işi öldürür.
 - Idempotency: exec_results tek tx; 5xx saklanmaz; expired de kesin sonuç.
@@ -769,8 +814,9 @@ ilgisiz bir `build_digest` üretir ve I20 sessizce atlanırdı.
   olmalı; aksi halde testler geçerken yayına payload konabilirdi.
 - `dist/` gibi önceden derlenmiş çıktı **kaynak sayılmaz**: Gate temiz bir kopyada derler.
 - `risk_class='high'` için ikinci, bağımsız `builder` düzleminde rebuild zorunlu; iki digest
-  eşleşmezse `verdict` üretilmez. **M1'de tek rebuild yeterli** — bu bir M1 kapsam kararıdır,
-  §19'da "düzeltmeler M1 kodunda yok" notuyla birlikte okunur (S25).
+  eşleşmezse `verdict` üretilmez. **Builder Faz 2 aktörüdür** (Y-38): §2'de düzlem olarak var,
+  M1/M1.5 kodunda yok, §5/§7/§10'da durumu ve lease tipi tanımlı değil. M1'de tek rebuild yeterli;
+  bu bir kapsam kararı, kanıtlanmış güvenlik iddiası değil.
 
 **`published_commit` nereden geliyor (Y-21):**
 - Gate, adayın `tree_sha`'sından **kendi** commit nesnesini üretir (yazar kimliği Gate'tir,
@@ -849,12 +895,15 @@ Yalnız buraya özgü kurallar:
 - Üretici filtresi ve `human_id` join'i §6.3'tedir; burada tekrar edilmez.
 
 ### 9.3 Örneklem kararı (I24) — merge yolunu atlamaz (K2)
-    sample_decisions(candidate, decision, seed, population_hash, gate_id, signature)
+    sample_decisions(candidate, generation, decision, seed, population_hash,
+                     signer_key_id, signature)
 
 **Netleştirme:** `sample_rate` **doğrulama yoğunluğunu** yönetir, **merge yolunu değil**.
 Her merge adayı Gate build'inden geçer (I11/I20); bu istisnasızdır.
 
-- Hub her aday için imzalı karar üretir: `sampled` veya `not_sampled`.
+- Hub her aday için imzalı karar üretir: `sampled` veya `not_sampled` (`signer_key_id` = hub anahtarı).
+- Karar verildikten **sonra** gelen her receipt `after_sample=1` işaretlenir; `sampled` kararının
+  ek koşusu bu bayrakla kanıtlanır (§6.3, K-v61-5).
 - Oran tek politika alanı: `sample_rate`. Varsayılan %10; suspect runner'da %50; M1'de %100.
 - **`sampled`** → merge kuyruğuna girmeden önce **ek bağımsız koşu** yapılır: aday başka bir
   runner'da yeniden koşturulur, ikinci `output_hash` karşılaştırılır (§9.5). Amaç: gate'in
@@ -983,10 +1032,19 @@ Bu kural yalnız retro invalidation için değil, **her** aday durum geçişi i�
 ## 11. Merge
 
 - Tek repo = tek main = tek merger kuyruğu; `--ff-only`; main'e force-push yasak.
-- **Merge koşulu:**
-  `candidate.accepted` AND `verdict_valid` AND `candidate.base_sha = main_tip`
-  AND `published_commit ∉ ancestors(main)`.
+- **Merge koşulu (K-v61-2):**
+  `candidate.accepted` AND `verdict_valid` AND `g2_satisfied(c)` AND `g3_satisfied(c)`
+  AND `candidate.base_sha = main_tip` AND `published_commit ∉ ancestors(main)`.
+
+      g2_satisfied(c) := task_of(c).kind <> 'judgment'
+                         OR (§14 G2 sayımları sağlanmış ve reviews.state='valid')
+      g3_satisfied(c) := task_of(c).point_of_no_return = 0
+                         OR approved G3 decisions row (owner + maintainer, point_of_no_return=1)
+
   (`base_match` receipt'ler arası bir kontrol; bayatlık kontrolü `base_sha = main_tip`'tir.)
+- **Neden:** `gate_pending → accepted` yalnız G1 ile oluyordu. Judgment veya
+  `point_of_no_return` işinde G1 geçince aday `accepted` oluyor ve önceki merge koşulu
+  G2/G3'ü hiç sormadan pushluyordu. Kapı sırası (G1→G2→G3) artık **merge yükleminin içinde**.
 - Batch sıralı zincir; her commit kendi verdict'ini taşır.
 - **Merger protokolü (tek yazıcı, Y-26):**
   1. `BEGIN IMMEDIATE; acquire merge_lease(repo_id,'refs/heads/main',holder,fence)`
@@ -1000,7 +1058,8 @@ Bu kural yalnız retro invalidation için değil, **her** aday durum geçişi i�
   iddiası yalnız "ikinci merger süreci yok" demektir, "başka yazan yok" demek değildir.
 - **Rebase yoktur (v0.1).** Trunk yalnız `--ff-only` ilerler; adayın base'i kaymışsa rebase edilmez,
   `stale_base` ile **yeniden gate** edilir. Bu yüzden "çakışmayı çözen aktör" diye biri yoktur:
-  çakışma bir çözüm değil, yeni turdur. Lockfile'ı da aday değil Gate build'i üretir (I6).
+  çakışma bir çözüm değil, yeni turdur. Lockfile aday diff'inde **olabilir**; Gate onu
+  deterministik yeniden üretip karşılaştırır, uyuşmazsa `verdict='fail'` (I6, K-v61-4).
 - **Aktör:** merge'i **merger** düzlemi yapar (ayrı süreç, yalnız repo remote'a push yetkisi).
   Hub kod çalıştırmaz; Gate build/test yapar, merger yalnız commit'i ilerletir.
 - `merge_attempts` **yalnız gerçek içerik çakışmasında** veya re-gate başarısızlığında artar.
@@ -1011,7 +1070,11 @@ Bu kural yalnız retro invalidation için değil, **her** aday durum geçişi i�
 
 **G2/G3 diff-invariant — mekanik tanım (Y-24):**
     approval_fingerprint = sha256(
-      rubric_version, gate_inputs_digest, sorted(writes[]), acceptance_digest)
+      candidate_id, candidate.sha256, rubric_version, gate_inputs_digest,
+      sorted(writes[]), acceptance_digest)
+- `candidate.sha256` fingerprint'te (Y-39): aksi halde fingerprint aynı kaldığı için
+  **başka bir yama** eski G2 onayını miras alabilirdi. `candidate_id` de var; onay zaten
+  `reviews` üzerinden adaya bağlı, bu iki alan o bağı yüklemde de görünür kılar.
 - Onay, `approval_fingerprint`'e bağlanır; serbest metin "onaylıyorum" değil.
 - Onay yalnız **aynı ağaç** için geçerlidir. Base kayarsa (`stale_base`) yeni tur açılır ve
   G2 yeniden istenir; taşınmaz. Kural:
@@ -1256,9 +1319,11 @@ Dürüst sınır: geri alma her zaman mümkün değil (silinen veri, dış düny
 - Judgment: rubrik 5 kriter; **2 farklı human_id** (tek insanın iki model ailesi sayılmaz) + 2 farklı aile; üretici onaylayamaz.
   `UNIQUE(candidate_id, judge_model_family, judge_principal_id)` yalnız aynı hakemin iki kez
   yazmasını engeller. **G2 yüklemi iki sayım ister** (S23):
-      COUNT(DISTINCT judge_human_id)     FILTER (judge_principal_id <> producer
+      -- producer_human = principals(candidate.producer_principal_id).human_id (§6.3)
+      COUNT(DISTINCT judge_human_id)     FILTER (judge_human_id <> producer_human
                                                  AND reviews.state='valid') >= 2
-      AND COUNT(DISTINCT judge_model_family) FILTER (state='valid')            >= 2
+      AND COUNT(DISTINCT judge_model_family) FILTER (judge_human_id <> producer_human
+                                                     AND state='valid')        >= 2
   İki principal'ı olan tek insan iki satır yazar ama tek insan sayılır (I28).
   Aynı aileden iki hakem UNIQUE'i geçer ama G2'yi geçmez.
 - Kalite merdiveni yalnız makine-doğrulanabilir artifact'larda.
@@ -1321,7 +1386,7 @@ Mozaik: lease/expiry/devralma, 409 stale fence, kapı, pano.
 
 ### M1 kabul
 > Durum notu: M1 dikey dilimi 2026-12-01'de koşuldu, 8/8 PASS (19 sn). M1-1..M1-8 gerçek
-> HTTP/git/SQLite ile geçti. N1–N10'un bir kısmı M1'de doğrulandı; **N11–N35 hiç koşulmadı**
+> HTTP/git/SQLite ile geçti. N1–N10'un bir kısmı M1'de doğrulandı; **N11–N42 hiç koşulmadı**
 > (v6.1'de yazıldı, M2'ye taşındı). §1.1 eşlemesi hangi değişmezin testi olduğunu, hangisinin
 > olmadığını tek yerde gösterir. Bkz. §19 dürüst sınırlar.
 
@@ -1394,6 +1459,19 @@ Mozaik: lease/expiry/devralma, 409 stale fence, kapı, pano.
   judge_human_id)=1`, G2 dolmaz; `409 insufficient_human`.
 - N35 (**I29**): `transition_json` taşımayan supersede önerisi → 409; `reversal_json` boş →
   409; `gate_evasion` işaretsiz gate-başarısız supersede → 409.
+- N36 (**K-v61-1**): üretici insanın ikinci principal'ı receipt yollar → `human_id` filtresi
+  sayesinde oy sayılmaz, k dolmaz; aynı kişi G2'de ikinci hakem olarak da sayılmaz.
+- N37 (**K-v61-2**): judgment adayı G1'den geçer, G2 yok → merge reddedilir.
+  `point_of_no_return=true` iş G3 olmadan merge edilmez.
+- N38 (**K-v61-3**): çoğunluk T_good, tek outlier T_bad (geçerli MAC) → `receipt_tree` T_good
+  döner, aday merge edilir; outlier karantinaya sürüklemez.
+- N39 (**K-v61-4**): aday lockfile günceller → Gate deterministik yeniden üretir; eşleşirse merge,
+  eşleşmezse `verdict='fail'`. "Lockfile hiç giremez" durumu yok.
+- N40 (**K-v61-5**): `sampled` kararı var, ek koşu yok → `sample_decided=false`, aday ilerlemez.
+- N41 (**Y-35**): yeni aday `queued` (runner almadı) → görev `running`'de kalır, `rework_count`
+  artmaz.
+- N42 (**Y-36**): `accepted` aday 25 saat bekler → verdict süresi dolar; sweeper yeni `gate_jobs`
+  açar, iş merge edilebilir hale döner (deadlock yok).
 
 ---
 
@@ -1432,7 +1510,7 @@ Zayıf:
 5. İç tehdit tam çözülmedi.
 6. Maliyet modeli ölçülmedi.
 7. Blender hattı çalıştırılmadı.
-8. M1 dikey dilimi koşuldu (8/8 PASS) ama **N11–N35 henüz koşulmadı**; `human_id`/`model_family`
+8. M1 dikey dilimi koşuldu (8/8 PASS) ama **N11–N42 henüz koşulmadı**; `human_id`/`model_family`
    beyan, attestation değil. Olay zinciri DB içinde, dış çapa yok.
 9. Ön büronun çoğu M2'de; M1 yalnız dikiş yerlerini taşır.
 10. **`receipt_mac` kanıt gücü sınırlı:** `job_secret`'ı bilen bir süreçten geldiğini ve replay
@@ -1448,11 +1526,12 @@ Zayıf:
     gelir. Geri alma isteniyorsa ayrı G3 işlemidir (§13.7).
 13. Gate build'i **cache'siz** koşar (I18/S11); bu maliyeti artırır, doğruluğu korur.
 14. Hedefli gate saldırısı, süreç-ağacı (S10) ve cache (S11) düzeltmeleri **metin düzeyinde**;
-    M1 kodunda uygulanmadı. §17'de **N11–N35 hiç koşulmadı**; §1.1 hangi değişmezin testi
+    M1 kodunda uygulanmadı. §17'de **N11–N42 hiç koşulmadı**; §1.1 hangi değişmezin testi
     olduğunu gösterir.
 16. **M1 uygulama borcu:** Gate build ve merge aynı Node sürecinde (`hub.js` + `lib/m1/repo.js`).
     §2'nin "hub kod çalıştırmaz / merger ayrı düzlem" kuralı **belgede** var, kodda yok.
-    Aynı şekilde receipt quorum, örneklem, kanarya ve `path_locks` M1 kodunda yok.
+    Aynı şekilde receipt quorum, örneklem/`after_sample`, kanarya, `path_locks`, merge'de
+    `g2_satisfied`/`g3_satisfied` ve Builder düzlemi M1/M1.5 kodunda yok.
     Bu bir çelişki değil, bilinen kapsam farkı — ama "uygulandı" diye okunmamalı.
 15. **Tek rebuild M1 kararı:** `risk_class='high'` için iki bağımsız rebuild hedefi Faz 2'de;
     M1'de tek rebuild yeterli sayıldı (§8.3). Bu bir kapsam kararı, kanıtlanmış bir güvenlik iddiası değil.
