@@ -535,6 +535,32 @@ function expireExec(exec) {
   });
 }
 
+// Görev deadline'ı mutlaktır: açık görev ve canlı exec'leri kapatır, karar kaydı bırakır.
+function expireTasks() {
+  const ts = now();
+  const overdue = sql("SELECT * FROM tasks WHERE deadline_at IS NOT NULL AND deadline_at <= ? " +
+    "AND status IN ('open', 'running', 'review', 'blocked_approval')").all(ts);
+  for (const task of overdue) {
+    const info = sql("UPDATE tasks SET status = 'failed', closed_at = ? WHERE id = ? " +
+      "AND status IN ('open', 'running', 'review', 'blocked_approval')").run(ts, task.id);
+    if (!info.changes) continue;
+    for (const exec of sql("SELECT * FROM execs WHERE state = 'running' AND target_type = 'candidate' " +
+      "AND target_id IN (SELECT id FROM candidates WHERE task_id = ?)").all(task.id)) {
+      sql("UPDATE execs SET state = 'cancelled', cancelled_at = ?, updated_at = ? WHERE id = ?").run(ts, ts, exec.id);
+      emit('exec.cancelled', null, { execId: exec.id, fence: exec.fence, reason: 'task-deadline' });
+    }
+    sql("UPDATE candidates SET status = 'rejected', verdict_json = ?, updated_at = ? " +
+      "WHERE task_id = ? AND status = 'submitted'")
+      .run(JSON.stringify({ reason: 'task-deadline' }), ts, task.id);
+    recordDecision({
+      taskId: task.id, candidateId: null, actorId: 'system', action: 'fail',
+      rationale: 'Görev deadline aşıldı', subjectType: 'task', subjectId: task.id,
+      payload: { deadlineAt: task.deadline_at },
+    });
+    emit('task.failed', null, { taskId: task.id, reason: 'deadline', deadlineAt: task.deadline_at });
+  }
+}
+
 function expireLeases() {
   const ts = now();
   const expired = sql("SELECT * FROM execs WHERE state = 'running' AND lease_expires_at <= ?").all(ts);
@@ -1059,6 +1085,9 @@ const server = http.createServer(async (req, res) => {
       if (!task) throw httpError('görev yok', 404, { reason: 'task-not-found' });
       if (task.status === 'merged' || task.status === 'closed') {
         throw httpError('merge edilmiş iş iptal edilmez; revert kullan', 409, { reason: 'use-revert' });
+      }
+      if (task.status === 'cancelled' || task.status === 'failed' || task.status === 'reverted') {
+        throw httpError('görev zaten kapalı: ' + task.status, 409, { reason: 'task-closed' });
       }
       const ts = now();
       sql("UPDATE tasks SET status = 'cancelled', cancelled_at = ?, closed_at = ? WHERE id = ?").run(ts, ts, task.id);
@@ -1681,6 +1710,7 @@ function startup() {
 startup();
 
 const tickTimer = setInterval(() => {
+  expireTasks();
   expireLeases();
   const ts = now();
   const stale = sql('SELECT * FROM runners WHERE offline = 0 AND last_seen IS NOT NULL AND last_seen < ?')

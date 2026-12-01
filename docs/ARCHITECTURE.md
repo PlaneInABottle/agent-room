@@ -111,6 +111,8 @@ Neden silindi: hiçbiri v1'in tehdit modelinde bir kullanıcıya hizmet etmiyord
 
     Task:      proposed → ready → running → review → merging → closed
                ready/running → cancelled        (owner, her an)
+               closed(merged) → reverted        (yeni revert commit'i)
+               her açık durum → failed          (deadline tick'i zorlar)
                running → blocked_approval → running   (onay zinciri tıkandı)
                review → running                 (rework)
                merging → review                 (uygulanamayan yama)
@@ -240,7 +242,7 @@ Her satır bir koda ve bir teste karşılık gelir. Testi olmayan satır burada 
 | M0 mozaik PoC | silindi (M1 kapsıyor) |
 | M1 dikey dilim | ✅ 8/8 — kimlik, repo, gate+merge, MCP, judgment, spike, restart, vitrin |
 | M1.5 yönetişim | ✅ 10/10 — sürüm, oturum, oy, ratify, supersede, bootstrap |
-| v7 ürün mekanikleri | ✅ 6/6 — cancel, deadline, revert, progress, generic repo, kalıcı build satırı |
+| v7 ürün mekanikleri | ✅ 7/7 — cancel, exec/görev deadline, revert, progress, generic repo, kalıcı build satırı |
 | Uzak MCP | ✅ 10/10 — `POST /mcp`, 5 araç, 8 KB sınır, 401/-32700 negatifleri |
 | Pano | ✅ görev/runner/milestone açma, oy, iptal/revert, "senin için" özeti (gerçek tarayıcıda doğrulandı) |
 | Docker izolasyonu | ❌ aynı kullanıcı/host |

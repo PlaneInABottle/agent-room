@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const TOTAL = 6;
+const TOTAL = 7;
 let passed = 0;
 const children = [];
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-room-v7-'));
@@ -208,6 +208,36 @@ async function main() {
       throw new Error('ikinci geri alma kabul: ' + again.status + ' ' + JSON.stringify(again.body));
     }
     return 'main ' + res.revertSha.slice(0, 7) + ', görev reverted, karar reversal_json, ikinci 409';
+  });
+
+  await step(7, 'Görev deadline: açık görev failed, aday rejected, exec cancelled', async () => {
+    const t = expect(await api('POST', '/api/tasks', {
+      type: 'deterministic', title: 'deadline gorevi', spec: { note: 'd' },
+      testCmd: 'node --test', writes: ['src/'], deadlineMs: 300,
+    }, tokens.owner), 201, 'gorev').task;
+    expect(await candidate(t.id, { 'src/e.txt': 'e' }), 201, 'aday');
+    const exec = expect(await api('POST', '/api/exec/claim', {}, tokens.runner), 200, 'claim').exec;
+    let state = null;
+    for (let i = 0; i < 30; i += 1) {
+      await sleep(100);
+      state = expect(await api('GET', '/api/state', undefined, tokens.owner), 200, 'state');
+      if (state.tasks.find((x) => x.id === t.id).status === 'failed') break;
+    }
+    const task = state.tasks.find((x) => x.id === t.id);
+    if (task.status !== 'failed') throw new Error('görev failed değil: ' + task.status);
+    const cand = state.candidates.filter((x) => x.taskId === t.id).pop();
+    if (cand.status !== 'rejected') throw new Error('aday rejected değil: ' + cand.status);
+    const live = state.execs.find((x) => x.id === exec.id);
+    if (live) throw new Error('exec hâlâ açık: ' + JSON.stringify(live));
+    const event = state.events.find((e) => e.type === 'task.failed' && e.data.taskId === t.id);
+    if (!event) throw new Error('task.failed olayı yok');
+    const decision = state.decisions.find((d) => d.action === 'fail' && d.taskId === t.id);
+    if (!decision) throw new Error('fail kararı yok');
+    const again = await api('POST', '/api/tasks/' + t.id + '/cancel', { rationale: 'tekrar' }, tokens.owner);
+    if (again.status !== 409 || again.body.reason !== 'task-closed') {
+      throw new Error('kapalı görev iptal edilebildi: ' + again.status);
+    }
+    return 'deadline → failed, aday rejected, exec kapandı, karar + olay, ikinci iptal 409';
   });
 
   console.log('');

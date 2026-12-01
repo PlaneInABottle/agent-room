@@ -10,7 +10,7 @@ tek doğrulama otoritesi Gate build'idir.
 
 - `node demo-m1.mjs` → 8/8 PASS
 - `node demo-m1_5.mjs` → 10/10 PASS
-- `node demo-v7.mjs` → 6/6 PASS
+- `node demo-v7.mjs` → 7/7 PASS
 
 Mimari: `docs/ARCHITECTURE.md` (v7, tek kanonik dosya). Eski sürümler ve denetim kaydı:
 `docs/audit/` (normatif değil).
@@ -226,6 +226,22 @@ curl -s http://127.0.0.1:8787/mcp \
        "params":{"name":"tasks_list","arguments":{}}}'
 ```
 
+Uzak HTTP MCP URL'sini kabul eden istemci yapılandırması:
+
+```json
+{
+  "mcpServers": {
+    "agent-room": {
+      "url": "https://room.example.com/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+Uzak kullanımda hub'ı TLS sonlandıran bir reverse proxy arkasına koyun; token düz HTTP ile
+gönderilmemelidir.
+
 URL kabul eden istemci yapılandırması:
 
 ```json
@@ -289,7 +305,7 @@ Sahne: 8×8 zemin, kutular/küreler/koniler; sürükle-döndür, tekerlek-yakın
 8. Vitrin `/scene.json` 10 obje döner (repo ile eşit), CSP dört direktifi içerir, three.js vendor
    servis edilir, vitrin portu hub'dan farklıdır.
 
-## v7 — ürün mekanikleri (`demo-v7.mjs`, 6/6)
+## v7 — ürün mekanikleri (`demo-v7.mjs`, 7/7)
 
 1. Generic repo: görev `writes:['src/']` ile açılır; `objects/` adayı 422 alır, `src/` merge olur;
    `builds` satırı `tree_sha = merge sha`, `exit_code = 0`, `log_digest` 64 hex.
@@ -300,6 +316,8 @@ Sahne: 8×8 zemin, kutular/küreler/koniler; sürükle-döndür, tekerlek-yakın
    heartbeat 409 `deadline`.
 6. Merge geri alma: yeni commit main'i ilerletir, görev `reverted`, karar `supersedes` +
    `reversal_json` taşır; ikinci geri alma 409 `not-merged`.
+7. Görev deadline'ı: süre dolunca görev `failed`, aday `rejected`, canlı exec `cancelled`,
+   `task.failed` olayı + `fail` kararı yazılır; kapalı görev tekrar iptal edilemez (409).
 
 ## M1.5 — Milestone yönetişimi
 
@@ -396,4 +414,5 @@ docs/audit/            v6.2 mimarisi ve denetim kaydı (tarih, normatif değil)
   Sybil direnci oda politikası kadardır, kimlik kanıtı değildir.
 - **60 FPS ölçülmedi:** Vitrin etkileşimlidir; performans ölçümü yapılmadı.
 - **Doğrudan görev yürütmesi** (`tasks.fence_seq`) şemada var, M1 akışında kullanılmıyor.
-- **TLS/hız sınırı/replay koruması yoktur.** Demo token'ları çalışma anında üretilir; repoda sır yoktur.
+- **TLS/hız sınırı/replay koruması yoktur.** Uzak MCP ve pano için HTTPS'i reverse proxy sağlar;
+  demo token'ları çalışma anında üretilir, repoda sır yoktur.
