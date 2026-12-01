@@ -12,7 +12,7 @@ tek doğrulama otoritesi Gate build'idir.
 - `node demo-m1_5.mjs` → 10/10 PASS
 - `node demo-mcp-http.mjs` → 10/10 PASS
 - `node demo-git-http.mjs` → 8/8 PASS
-- `node demo-v7.mjs` → 8/8 PASS
+- `node demo-v7.mjs` → 9/9 PASS
 
 Mimari: `docs/ARCHITECTURE.md` (v7, tek kanonik dosya). Eski sürümler ve denetim kaydı:
 `docs/audit/` (normatif değil).
@@ -347,7 +347,7 @@ Sahne: 8×8 zemin, kutular/küreler/koniler; sürükle-döndür, tekerlek-yakın
    çözülür, main ilerler, görev `reverted` olur ve sahne obje sayısı tam 1 azalır; aynı görevin
    ikinci geri alınması 409 `not-merged` döner.
 
-## v7 — ürün mekanikleri (`demo-v7.mjs`, 8/8)
+## v7 — ürün mekanikleri (`demo-v7.mjs`, 9/9)
 
 1. Generic repo: görev `writes:['src/']` ile açılır; `objects/` adayı 422 alır, `src/` merge olur;
    `testCmd` mevcut olmayan bir dosyayı gösterirse görev 400 `test-cmd-path` alır; `./`/`//` içeren
@@ -367,6 +367,10 @@ Sahne: 8×8 zemin, kutular/küreler/koniler; sürükle-döndür, tekerlek-yakın
 8. Gerçek `runner-m1.js`: `testCmd` görev deadline'ını aşarken verify ortasında heartbeat 409
    (`stale-fence`) alır; runner ölmez, sonraki görevi alıp merge eder (eski kod burada
    `TypeError` ile çıkıyordu).
+9. Çökme kurtarma: hub Gate sırasında SIGKILL edilir; aynı `DATA_DIR` ile açılışta yarım kalan
+   kazanan serbest bırakılır (`winnerCandidateId=null`, görev `open`, aday `submitted`), yeni
+   fence ile retry merge olur; adayın eski `building` satırı ve yeni `passed` satırı birlikte
+   görünür.
 
 ## M1.5 — Milestone yönetişimi
 
@@ -456,9 +460,11 @@ docs/audit/            v6.2 mimarisi ve denetim kaydı (tarih, normatif değil)
 - **Sahne revert'i build gerektirir:** eski bir sahne merge'i geri alınırken `scene.json` çakışması
   `scripts/build-scene.mjs` ile çözülür; build script'i olmayan repolarda çakışma 409
   `revert-conflict` döner. Build'in kendisi Gate'teki gibi hub sürecinde koşar.
-- **Crash penceresi:** `builds` satırı Gate'ten önce `building` olarak yazılır; hub Gate/push
-  sırasında ölürse satır `building` görünür kalır (satırsız merge yok) ve retry `path-exists`
-  görebilir. Tek yazarlı normal akışta gözlenmez.
+- **Crash penceresi:** `builds` satırı Gate'ten önce `building` olarak yazılır. (a) Gate
+  push'undan önce çökme: açılışta yarım kalan kazanan serbest bırakılır, retry normal merge eder.
+  (b) push'tan sonra çökme: ağaç main'dedir, retry `path-exists` alır, `building` satırı görünür
+  kalır ve owner görevi elle çözer (cancel/reopen veya karar). Kayıtlı build satırı olmadan merge
+  yoktur. Tek yazarlı normal akışta gözlenmez.
 - **Gate hub sürecinde çalışır:** `gateAndMerge` hub sürecinde `git worktree` + `testCmd` koşar.
   v7 hedefi build'i ayrı süreç/sandbox'a taşımak; taşınana kadar bu bilinen bir sapmadır.
 - **Sidecar/egress yok:** M1'de secret ve dış ağ yoktur; sidecar yalnız tasarım notudur.

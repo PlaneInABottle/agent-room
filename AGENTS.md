@@ -15,7 +15,7 @@ salt-okunur Git HTTP (`/repo.git`), milestone yönetişimi, 3D vitrin. Kanonik m
 ```bash
 node demo-m1.mjs        # 9/9  — uçtan uca: kimlik, görev, gate+merge, restart, sahne revert, vitrin
 node demo-m1_5.mjs      # 10/10 — milestone sürüm/oturum/oy/ratify/supersede
-node demo-v7.mjs        # 8/8  — cancel, deadline, revert, progress, generic repo, builds, runner dayanıklılığı
+node demo-v7.mjs        # 9/9  — cancel, deadline, revert, progress, generic repo, builds, runner dayanıklılığı, çökme kurtarma
 node demo-mcp-http.mjs # 10/10 — uzak POST /mcp
 node demo-git-http.mjs  # 8/8  — salt-okunur Git smart HTTP
 npm test                # beşini sırayla çalıştırır
@@ -25,9 +25,10 @@ npm test                # beşini sırayla çalıştırır
 - **8788 bu makinede başka bir sürece ait olabilir.** `demo-m1.mjs` vitrini 8788'de açar;
   meşgulse `VITRIN_PORT=18xxx node demo-m1.mjs` ile çalıştır. Hub `PORT=0` ile kendine
   port alır, çakışmaz.
-- Demolar hub'ı `LEASE_MS=6000, OFFLINE_MS=4000` ile başlatır (lease süresi testleri için);
-  üretim varsayılanı 30 sn lease / 5 sn heartbeat'tir. `HEARTBEAT_MS` ortam değişkeni interval'i
-  kısaltır (demo-v7 8. adım bunu kullanır).
+- `demo-m1.mjs` hub'ı `LEASE_MS=6000, OFFLINE_MS=4000` ile başlatır (lease süresi testleri için);
+  diğer demolar üretim varsayılanlarını kullanır (`demo-v7.mjs` yalnız `MAX_EXEC_MS`/`HEARTBEAT_MS`
+  kısaltır; 9. adımda aynı `DATA_DIR` ile `LEASE_MS=1000` üzerinden yeniden başlatır). Üretim
+  varsayılanı 30 sn lease / 5 sn heartbeat'tir.
 - Hub arkasına proxy koyarsan `hub.js`'teki `keepAliveTimeout = 65_000`'i koru: Node'un 5 sn
   varsayılanı, proxy'nin ölü sokete POST yazıp **502 "Upstream write failed"** üretmesine yol
   açıyor (gözlemlendi, düzeltildi).

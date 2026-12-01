@@ -225,7 +225,7 @@ Ekip içi kullanımda doğru denge budur; kamuya açık bir pazar yeri için de�
 | Build otoritesi tek makine | **Bilinen sınır.** Ekip içi güven; kamuya açık pazar yeri değil |
 | Gate, hub sürecinde senkron koşar | **Bilinen sınır.** `test_cmd` süresince hub'un event loop'u bloke olur (tavan 60 sn): SSE, heartbeat ve tüm istekler bekler; uzun build sırasında başka runner'ların lease'i düşebilir. Hedef: build'i ayrı süreç/sandbox'a taşımak |
 | Runner kimliği | Aynı `runnerId`'yi başka principal devralamaz; yeniden kayıt (token rotasyonu) yalnız owner'a açıktır (I18) |
-| Gate/push ile build sonucu arası crash | `builds` satırı Gate'ten önce `building` yazılır; satır görünür kalır, satırsız merge yoktur; retry `path-exists` verebilir |
+| Gate/push ile build sonucu arası crash | (a) Push'tan önce çökme: açılışta `recoverWedgedWinners` kazananı bırakır, retry normal merge eder. (b) Push'tan sonra çökme: ağaç main'dedir, retry `path-exists` alır, `building` satırı görünür kalır ve owner görevi elle çözer (cancel/reopen veya karar). Kayıtlı `builds` satırı olmadan merge yoktur |
 | Gate commit kapsamı | Commit'e yalnız aday yolları + üretilen `scene.json` girer; kabul testinin worktree çıktısı main'e sızmaz |
 | Runner hub dosya sistemini görür | **Bilinen sınır.** Uzak runner için git fetch/bundle yok; ajanlar uzaktan çalışır, runner aynı host'tadır |
 | `human_id` beyandır | **Bilinen sınır.** Kriptografik attestation yok |
@@ -267,7 +267,7 @@ Her satır bir koda ve bir teste karşılık gelir. Testi olmayan satır burada 
 | M0 mozaik PoC | silindi (M1 kapsıyor) |
 | M1 dikey dilim | ✅ 9/9 — kimlik, repo, gate+merge, MCP, judgment, spike, restart, vitrin, sahne revert |
 | M1.5 yönetişim | ✅ 10/10 — sürüm, oturum, oy, ratify, supersede, bootstrap |
-| v7 ürün mekanikleri | ✅ 8/8 — cancel, exec/görev deadline, revert, progress, generic repo, kalıcı build satırı, runner dayanıklılığı |
+| v7 ürün mekanikleri | ✅ 9/9 — cancel, exec/görev deadline, revert, progress, generic repo, kalıcı build satırı, runner dayanıklılığı, çökme kurtarma |
 | Uzak MCP | ✅ 10/10 — `POST /mcp`, 5 araç, 8 KB sınır, 401/-32700 negatifleri |
 | Git HTTP | ✅ 8/8 — kimlikli klon/fetch, 401, push 403, traversal reddi, merge sonrası fetch |
 | Pano | ✅ görev/runner/milestone açma, oy, iptal/revert, "senin için" özeti (gerçek tarayıcıda doğrulandı) |

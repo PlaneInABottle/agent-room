@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const TOTAL = 8;
+const TOTAL = 9;
 let passed = 0;
 const children = [];
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-room-v7-'));
@@ -364,6 +364,65 @@ async function main() {
     if (child.exitCode !== null) throw new Error('runner sonraki işten sonra öldü:\n' + child.log.slice(-1200));
     child.kill('SIGTERM');
     return 'deadline 409 verify ortasında, runner yaşadı, sonraki iş merge ' + merged.mergedSha.slice(0, 10);
+  });
+
+  await step(9, 'Çökme sonrası yarım kalan kazanan serbest bırakılır, iş yeniden merge olur', async () => {
+    const startedAt = Date.now();
+    const t = expect(await api('POST', '/api/tasks', {
+      type: 'deterministic', title: 'cokme kurtarma', spec: { note: 'c' },
+      testCmd: 'node -e setTimeout(process.exit,4000,0)', writes: ['src/'],
+    }, tokens.owner), 201, 'gorev').task;
+    const cand = expect(await candidate(t.id, { 'src/crash.txt': 'c' }), 201, 'aday').candidate;
+    const claim = expect(await api('POST', '/api/exec/claim', {}, tokens.runner), 200, 'claim').exec;
+
+    // Submit, hub'ı Gate içinde 4 sn bloke eder; yanıtı beklemeden SIGKILL.
+    const pending = api('POST', '/api/exec/submit', {
+      execId: claim.id, fence: claim.fence, result: { passed: true },
+    }, tokens.runner).catch(() => null);
+    await sleep(1200);
+    if (hub.exitCode !== null) throw new Error('hub Gate sırasında erken çıktı');
+    const gone = new Promise((resolve) => hub.once('exit', resolve));
+    hub.kill('SIGKILL');
+    await pending;
+    await gone;
+
+    // Aynı DATA_DIR; kısa lease açılışta eski exec'in kısılıp düşmesini sağlar.
+    hub = spawnHub({ MAX_EXEC_MS: '1200', HEARTBEAT_MS: '250', LEASE_MS: '1000' });
+    const restarted = await waitFor(hub, /HUB_READY (\d+)/);
+    base = 'http://127.0.0.1:' + restarted[1];
+
+    const st = expect(await api('GET', '/api/state', undefined, tokens.owner), 200, 'state');
+    const task = st.tasks.find((x) => x.id === t.id);
+    if (task.status !== 'open') throw new Error('görev open değil: ' + task.status);
+    if (task.winnerCandidateId !== null) throw new Error('kazanan serbest bırakılmadı: ' + task.winnerCandidateId);
+    const candRow = st.candidates.find((x) => x.id === cand.id);
+    if (candRow.status !== 'submitted') throw new Error('aday submitted değil: ' + candRow.status);
+    const beforeMain = st.room.repo.mainSha;
+
+    let retry = null;
+    for (let i = 0; i < 40; i += 1) {
+      await sleep(100);
+      const res = await api('POST', '/api/exec/claim', {}, tokens.runner);
+      if (res.status === 200) { retry = res.body.exec; break; }
+      if (res.status !== 204) throw new Error('retry claim HTTP ' + res.status);
+    }
+    if (!retry) throw new Error('yeni fence ile claim edilemedi');
+    if (retry.fence <= claim.fence) throw new Error('fence artmadı: ' + claim.fence + '→' + retry.fence);
+    const merged = expect(await api('POST', '/api/exec/submit', {
+      execId: retry.id, fence: retry.fence, result: { passed: true },
+    }, tokens.runner), 200, 'retry submit');
+    if (merged.merged !== true) throw new Error('retry merge olmadı: ' + JSON.stringify(merged));
+
+    const after = expect(await api('GET', '/api/state', undefined, tokens.owner), 200, 'state');
+    const mergedTask = after.tasks.find((x) => x.id === t.id);
+    if (mergedTask.status !== 'merged') throw new Error('görev merged değil: ' + mergedTask.status);
+    if (after.room.repo.mainSha === beforeMain) throw new Error('main ilerlemedi');
+    const rows = after.builds.filter((b) => b.candidateId === cand.id).map((b) => b.state);
+    if (!rows.includes('building')) throw new Error('eski building satırı yok: ' + JSON.stringify(rows));
+    if (!rows.includes('passed')) throw new Error('yeni passed satırı yok: ' + JSON.stringify(rows));
+    return 'kazanan bırakıldı, fence ' + claim.fence + '→' + retry.fence + ', merge ' +
+      merged.sha.slice(0, 10) + ', builds ' + rows.join('/') +
+      ' (' + ((Date.now() - startedAt) / 1000).toFixed(1) + ' sn)';
   });
 
   console.log('');

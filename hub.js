@@ -611,6 +611,20 @@ function recoverLeasesOnStartup() {
   }
 }
 
+// mergeVerified senkron olduğundan restart sonrası status='open' + kazanan dolu
+// olmak yalnız claimWinner ile finishBuild arasındaki çökme penceresidir. Kazanan
+// hâlâ submitted ise serbest bırakılır; aksi halde görev sonsuza dek 409 verirdi.
+function recoverWedgedWinners() {
+  const wedged = sql(
+    "SELECT t.id AS task_id FROM tasks t JOIN candidates c ON c.id = t.winner_candidate_id " +
+    "WHERE t.status = 'open' AND t.winner_candidate_id IS NOT NULL AND c.status = 'submitted'",
+  ).all();
+  for (const row of wedged) {
+    releaseWinner(row.task_id);
+    console.log('[hub] açılışta yarım kalan kazanan serbest bırakıldı: ' + row.task_id);
+  }
+}
+
 // --- karar / merge yardımcıları -----------------------------------------
 
 function taskById(id) {
@@ -1822,6 +1836,7 @@ function startup() {
   }
   refreshRepo();
   recoverLeasesOnStartup();
+  recoverWedgedWinners();
   loadChain();
   milestones.sweepClosed();
   const owners = Number(sql("SELECT COUNT(*) AS n FROM principals WHERE role = 'owner'").get().n);
