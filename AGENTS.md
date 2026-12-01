@@ -8,8 +8,10 @@ salt-okunur Git HTTP (`/repo.git`), milestone yönetişimi, 3D vitrin. Kanonik m
 ## Gereksinimler
 - Node >= 22.5 (`node:sqlite`). Bağımlılık yok (`node_modules` yok).
 - `git` (`git http-backend` dağıtımda hazır olmalı) ve `tar`.
-- Docker (Daemon + `node:22-alpine`): Gate kabul testini sandbox'ta koşar; yoksa `GATE_SANDBOX=none`
-  ile yerel süreç fallback'i çalışır. `GATE_SANDBOX=auto|docker|none`.
+- Docker (Daemon + `node:22-alpine`) veya Microsandbox (`msb`): Gate kabul testini sandbox'ta koşar.
+  `GATE_SANDBOX=auto|microvm|docker|none`: her backend aday kodu koşmadan önce canary probe'undan
+  geçer; geçmeyen explicit backend fail-closed (`sandbox-untrusted`), auto sırayla mikroVM → docker
+  → none. Docker yoksa `none` yerel süreç fallback'idir (sandbox'sız).
 - Demolar gerçek hub süreci başlatır ve `/tmp` altında geçici `DATA_DIR` kullanır;
   sır içermez, repoda token yoktur.
 
@@ -17,20 +19,28 @@ salt-okunur Git HTTP (`/repo.git`), milestone yönetişimi, 3D vitrin. Kanonik m
 ```bash
 node demo-m1.mjs        # 9/9  — uçtan uca: kimlik, görev, gate+merge, restart, sahne revert, vitrin
 node demo-m1_5.mjs      # 10/10 — milestone sürüm/oturum/oy/ratify/supersede
-node demo-v7.mjs        # 10/10 — cancel, deadline, revert, progress, generic repo, builds, runner dayanıklılığı, çökme kurtarma, async sandbox Gate
+node demo-v7.mjs        # 11/11 — cancel, deadline, revert, progress, generic repo, builds, runner dayanıklılığı, çökme kurtarma, async sandbox Gate, prob'lu backend seçimi
 node demo-mcp-http.mjs # 10/10 — uzak POST /mcp
 node demo-git-http.mjs  # 8/8  — salt-okunur Git smart HTTP
 npm test                # beşini sırayla çalıştırır
 ```
 
 ## Ortam tuzakları (doğrulanmış)
-- **8788 bu makinede başka bir sürece ait olabilir.** `demo-m1.mjs` vitrini 8788'de açar;
+- **8788 bazı makinelerde başka bir sürece ait olabilir.** `demo-m1.mjs` vitrini 8788'de açar;
   meşgulse `VITRIN_PORT=18xxx node demo-m1.mjs` ile çalıştır. Hub `PORT=0` ile kendine
   port alır, çakışmaz.
 - `demo-m1.mjs` hub'ı `LEASE_MS=6000, OFFLINE_MS=4000` ile başlatır (lease süresi testleri için);
   diğer demolar üretim varsayılanlarını kullanır (`demo-v7.mjs` yalnız `MAX_EXEC_MS`/`HEARTBEAT_MS`
   kısaltır; 9. adımda aynı `DATA_DIR` ile `LEASE_MS=1000` üzerinden yeniden başlatır). Üretim
   varsayılanı 30 sn lease / 5 sn heartbeat'tir.
+- **Microsandbox 0.8.4 kurulu (~/.local/bin/msb) ama ağ deny'ı çalışmıyor:** `--no-net`
+  config'de `default_egress: deny` yazsa da public/private TCP açık (ölçüldü). Gate mikroVM backend'ini
+  probe'u geçmeden kullanmaz; auto docker'a iner, explicit microvm fail-closed. `msb ls` çıktısı
+  stderr'e yazılır; temizlik `msb rm -f <ad>`.
+- `/dev/kvm` erişimi ACL ile verilebilir (`user:<you>:rw-`); erişim varsa usermod gerekmez. qemu KVM smoke:
+  `timeout 3 qemu-system-x86_64 -accel kvm -machine none -S -display none` → hata yok.
+- **`pkill -f <desen>` kendi shell'ini de eşleştirir** (komut satırında desen geçtiği için) ve
+  cleanup'ı yarıda keser; `pkill -f 'anim-room[.]mjs'` gibi `[.]` sınıfı kullan veya PID ile öldür.
 - Proxy (veya gömülü tarayıcı) arkasındaki **bu repodaki her Node sunucusu** — `hub.js` VE
   `vitrin.js` — `keepAliveTimeout = 65_000` ister: Node'un 5 sn varsayılanıyla proxy ölü sokete
   istek yazıp **502 "Upstream write failed"** veya havuzda asılı istek üretiyor (ikisi de
@@ -38,8 +48,8 @@ npm test                # beşini sırayla çalıştırır
 - **Desktop gömülü tarayıcı penceresi bu makinede WebGL bağlamı açamadı** (ANGLE/Mesa/Vulkan;
   taze sekmede de "A WebGL context could not be created") — ama bu yüzey-bazlı bir gerçek:
   `agent-browser` headless Chromium aynı sayfada WebGL açtı (SwiftShader). Piksel kanıtı
-  headless Chromium'da `--use-gl=angle --use-angle=swiftshader` ile alınır
-  (`/tmp/opencode/visual-verify/proof.mjs`); WebGL'siz fallback hata yolunu test etmek için
+  headless Chromium'da `--use-gl=angle --use-angle=swiftshader` ile alınır. WebGL'siz fallback
+  hata yolunu test etmek için
   `--disable-webgl --disable-webgl2 --disable-3d-apis --disable-software-rasterizer` kullanılır.
 - **Görsel yüzey kabulü kod testiyle verilmez.** Demolar vitrin verisini Node `fetch` ile
   doğrular — bu veri kanıtıdır, piksel kanıtı değildir. Render/animasyon iddiası gerçek

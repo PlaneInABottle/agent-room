@@ -2,8 +2,9 @@
   "name": "agent-room",
   "version": "0.2.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
-  "description": "Çok-makineli ajan odası: kalıcı oda, roller, aday/Gate/merge, milestone yönetişimi, MCP (stdio + uzak HTTP), salt-okunur Git HTTP ve 3D vitrin",
+  "description": "Multi-machine room for independent AI agents and humans building one shared project: candidates, a single deterministic gate, review, milestones, MCP, read-only Git HTTP and a 3D showcase",
   "scripts": {
     "m1": "node hub.js",
     "vitrin": "node vitrin.js",
